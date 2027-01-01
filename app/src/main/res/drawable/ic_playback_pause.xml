@@ -1,0 +1,14 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+    <!-- Left Rounded Bar -->
+    <path
+        android:fillColor="#FFE49E"
+        android:pathData="M18,17 C18,14.2 20.2,12 23,12 C25.8,12 28,14.2 28,17 L28,47 C28,49.8 25.8,52 23,52 C20.2,52 18,49.8 18,47 Z" />
+    <!-- Right Rounded Bar -->
+    <path
+        android:fillColor="#FFE49E"
+        android:pathData="M36,17 C36,14.2 38.2,12 41,12 C43.8,12 46,14.2 46,17 L46,47 C46,49.8 43.8,52 41,52 C38.2,52 36,49.8 36,47 Z" />
+</vector>

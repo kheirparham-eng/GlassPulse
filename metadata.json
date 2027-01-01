@@ -1,0 +1,6 @@
+{
+  "name": "GlassPulse Audio",
+  "description": "High-end minimalist local audio player with Liquid Glass aesthetics, dynamic ambient glow, 5-band equalizer, folder scanner, and ID3 metadata support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
