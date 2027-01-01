@@ -40,14 +40,12 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
+import com.example.R
 import com.example.model.AudioTrack
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -85,8 +83,6 @@ fun VinylDiscArt(
         }
     }
 
-    val artUri = track?.albumArtUri?.ifBlank { null }
-    var artLoadFailed by remember(artUri) { mutableStateOf(false) }
     var totalDragX by remember { mutableFloatStateOf(0f) }
 
     Box(
@@ -174,20 +170,14 @@ fun VinylDiscArt(
                         .border(2.dp, Color.White.copy(alpha = 0.35f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (!artUri.isNullOrEmpty() && !artLoadFailed) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(LocalContext.current)
-                                .data(artUri)
-                                .crossfade(true)
-                                .build(),
-                            contentDescription = "Vinyl Label",
-                            contentScale = ContentScale.Crop,
-                            onError = { artLoadFailed = true },
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(CircleShape)
-                        )
-                    } else {
+                    TrackCoverImage(
+                        track = track,
+                        targetPx = 320,
+                        contentDescription = "Vinyl Label",
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                    ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -202,7 +192,7 @@ fun VinylDiscArt(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Album,
+                                painter = painterResource(R.drawable.ic_glass_albums_filled),
                                 contentDescription = null,
                                 tint = Color.White,
                                 modifier = Modifier.size(44.dp)
@@ -244,20 +234,14 @@ fun VinylDiscArt(
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                if (!artUri.isNullOrEmpty() && !artLoadFailed) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(LocalContext.current)
-                            .data(artUri)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = "Album Artwork Sleeve",
-                        contentScale = ContentScale.Crop,
-                        onError = { artLoadFailed = true },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(28.dp))
-                    )
-                } else {
+                TrackCoverImage(
+                    track = track,
+                    targetPx = 512,
+                    contentDescription = "Album Artwork Sleeve",
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(28.dp))
+                ) {
                     GenerativeGlassAlbumArt(track = track)
                 }
 

@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -68,16 +69,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
+import com.example.R
 import com.example.data.local.PlaylistEntity
 import com.example.model.AudioTrack
 import com.example.ui.components.SongInfoDialog
+import com.example.ui.components.TrackCoverArt
+import com.example.ui.components.TrackCoverImage
 import com.example.ui.theme.LiquidCyan
 import com.example.ui.theme.LocalGlassPalette
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.bounceClickable
 import com.example.ui.theme.liquidGlass
 
 @Composable
@@ -292,50 +295,45 @@ private fun PlaylistRowCard(
     val palette = LocalGlassPalette.current
     val tracksFlow = remember(playlist.id) { viewModel.getTracksForPlaylist(playlist.id) }
     val tracks by tracksFlow.collectAsState(initial = emptyList())
-    val artUri = tracks.firstNotNullOfOrNull { it.albumArtUri?.ifBlank { null } }
-    var artFailed by remember(artUri) { mutableStateOf(false) }
+    val leadTrack = tracks.firstOrNull()
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .bounceClickable(targetScale = 0.975f, onClick = onClick)
             .liquidGlass(
                 shape = RoundedCornerShape(18.dp),
                 backgroundColor = palette.cardSurface,
                 borderColor = palette.glassBorder
             )
-            .clickable(onClick = onClick)
             .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Box(
+        TrackCoverImage(
+            track = leadTrack,
+            targetPx = 200,
+            contentDescription = playlist.name,
             modifier = Modifier
                 .size(54.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .background(
-                    Brush.linearGradient(
-                        listOf(palette.primary.copy(alpha = 0.65f), palette.secondary.copy(alpha = 0.65f))
-                    )
-                ),
-            contentAlignment = Alignment.Center
+                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
         ) {
-            if (!artUri.isNullOrBlank() && !artFailed) {
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(artUri)
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = playlist.name,
-                    contentScale = ContentScale.Crop,
-                    onError = { artFailed = true },
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.linearGradient(
+                            listOf(palette.primary.copy(alpha = 0.65f), palette.secondary.copy(alpha = 0.65f))
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                    painter = painterResource(R.drawable.ic_glass_playlists_filled),
                     contentDescription = null,
                     tint = Color.White,
-                    modifier = Modifier.size(26.dp)
+                    modifier = Modifier.size(24.dp)
                 )
             }
         }
@@ -357,30 +355,34 @@ private fun PlaylistRowCard(
         }
 
         if (tracks.isNotEmpty()) {
-            IconButton(
-                onClick = {
-                    viewModel.playTrackList(
-                        id = "playlist_${playlist.id}",
-                        title = playlist.name,
-                        artistSubtitle = "Playlist • ${tracks.size} Tracks",
-                        tracks = tracks,
-                        startIndex = 0
-                    )
-                }
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(48.dp)
+                    .bounceClickable(targetScale = 0.88f) {
+                        viewModel.playTrackList(
+                            id = "playlist_${playlist.id}",
+                            title = playlist.name,
+                            artistSubtitle = "Playlist • ${tracks.size} Tracks",
+                            tracks = tracks,
+                            startIndex = 0
+                        )
+                    },
+                contentAlignment = Alignment.Center
             ) {
                 Box(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .background(palette.primary.copy(alpha = 0.20f))
-                        .border(1.dp, palette.primary.copy(alpha = 0.5f), CircleShape),
+                        .background(palette.primary.copy(alpha = 0.22f))
+                        .border(1.dp, palette.primary.copy(alpha = 0.55f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.PlayArrow,
+                        painter = painterResource(R.drawable.ic_glass_play),
                         contentDescription = "Play ${playlist.name}",
                         tint = palette.primary,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                 }
             }
@@ -555,9 +557,7 @@ private fun PlaylistDetailContent(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (isCurrent) palette.primary.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.04f))
-                        .clickable {
+                        .bounceClickable(targetScale = 0.975f) {
                             viewModel.playTrackList(
                                 id = "playlist_${playlist.id}",
                                 title = playlist.name,
@@ -566,31 +566,33 @@ private fun PlaylistDetailContent(
                                 startIndex = index
                             )
                         }
-                        .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (isCurrent) palette.primary.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.04f))
+                        .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color.White.copy(alpha = 0.08f)),
-                        contentAlignment = Alignment.Center
+                    TrackCoverArt(
+                        track = track,
+                        size = 46.dp,
+                        cornerRadius = 11.dp,
+                        borderColor = if (isCurrent) palette.primary.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.15f),
+                        contentDescription = "${track.title} cover"
                     ) {
                         if (isCurrent) {
-                            Icon(
-                                imageVector = if (isPlaying) Icons.Default.GraphicEq else Icons.Default.PlayArrow,
-                                contentDescription = null,
-                                tint = palette.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.MusicNote,
-                                contentDescription = null,
-                                tint = TextMuted,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.50f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    painter = painterResource(if (isPlaying) R.drawable.ic_glass_waves else R.drawable.ic_glass_play),
+                                    contentDescription = null,
+                                    tint = palette.primary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
                         }
                     }
 

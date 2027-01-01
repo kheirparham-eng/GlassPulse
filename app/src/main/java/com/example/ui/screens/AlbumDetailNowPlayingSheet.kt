@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.annotation.DrawableRes
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
@@ -37,23 +38,13 @@ import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Album
-import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RepeatOne
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
@@ -81,20 +72,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.model.Album
 import com.example.model.AudioTrack
 import com.example.model.PlayMode
 import com.example.ui.components.AddToPlaylistSheet
 import com.example.ui.components.AmbientMeshBackground
 import com.example.ui.components.EqualizerDialog
+import com.example.ui.components.GlassIconButton
+import com.example.ui.components.GlassPlayPauseButton
 import com.example.ui.components.LyricsViewerSheet
 import com.example.ui.components.QueueSheet
 import com.example.ui.components.SleepTimerSheet
@@ -107,6 +101,7 @@ import com.example.ui.theme.LocalGlassPalette
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.bounceClickable
 import com.example.ui.theme.liquidGlass
 import com.example.ui.theme.rememberDynamicArtworkColors
 
@@ -238,29 +233,17 @@ fun AlbumDetailNowPlayingSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(
+                        GlassIconButton(
                             onClick = onBackClick,
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back to Library",
+                            tint = Color.White,
+                            iconSize = 20.dp,
+                            visualSize = 40.dp,
+                            showGlassSurface = true,
+                            activeAccent = dynamicPrimary,
                             modifier = Modifier.testTag("now_playing_back_btn")
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .liquidGlass(
-                                        shape = CircleShape,
-                                        backgroundColor = sheetPalette.cardSurface,
-                                        borderColor = sheetPalette.glassBorder
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "Back to Library",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
+                        )
 
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -348,7 +331,7 @@ fun AlbumDetailNowPlayingSheet(
                                 ) {
                                     DropdownMenuItem(
                                         text = { Text(if (isVinylMode) "Switch to Glossy Sleeve" else "Switch to Vinyl Record", color = TextPrimary) },
-                                        leadingIcon = { Icon(Icons.Default.Album, contentDescription = null, tint = dynamicPrimary) },
+                                        leadingIcon = { Icon(painter = painterResource(R.drawable.ic_glass_albums_outlined), contentDescription = null, tint = dynamicPrimary, modifier = Modifier.size(20.dp)) },
                                         onClick = {
                                             showMenu = false
                                             viewModel.toggleArtworkDisplayMode()
@@ -356,7 +339,7 @@ fun AlbumDetailNowPlayingSheet(
                                     )
                                     DropdownMenuItem(
                                         text = { Text(if (showVisualizer) "Hide Live Visualizer" else "Show Live Visualizer", color = TextPrimary) },
-                                        leadingIcon = { Icon(Icons.Default.Equalizer, contentDescription = null, tint = dynamicSecondary) },
+                                        leadingIcon = { Icon(painter = painterResource(R.drawable.ic_glass_waves), contentDescription = null, tint = dynamicSecondary, modifier = Modifier.size(20.dp)) },
                                         onClick = {
                                             showMenu = false
                                             viewModel.toggleVisualizer()
@@ -364,7 +347,7 @@ fun AlbumDetailNowPlayingSheet(
                                     )
                                     DropdownMenuItem(
                                         text = { Text("Sleep Timer", color = TextPrimary) },
-                                        leadingIcon = { Icon(Icons.Default.Bedtime, contentDescription = null, tint = LiquidCyan) },
+                                        leadingIcon = { Icon(painter = painterResource(R.drawable.ic_glass_moon), contentDescription = null, tint = LiquidCyan, modifier = Modifier.size(20.dp)) },
                                         onClick = {
                                             showMenu = false
                                             showSleepTimerSheet = true
@@ -380,7 +363,7 @@ fun AlbumDetailNowPlayingSheet(
                                     )
                                     DropdownMenuItem(
                                         text = { Text("Audiophile Equalizer", color = TextPrimary) },
-                                        leadingIcon = { Icon(Icons.Default.GraphicEq, contentDescription = null, tint = Color(0xFF38BDF8)) },
+                                        leadingIcon = { Icon(painter = painterResource(R.drawable.ic_glass_eq), contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(20.dp)) },
                                         onClick = {
                                             showMenu = false
                                             showEqDialog = true
@@ -617,36 +600,34 @@ fun AlbumDetailNowPlayingSheet(
 
                         Spacer(modifier = Modifier.height(12.dp))
 
-                        // Playback Controls Row (All >= 48dp touch targets)
+                        // Playback Controls Row (Spring-animated Glass buttons, all >= 48dp touch targets)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            IconButton(
+                            val isRepeatActive = playMode == PlayMode.REPEAT_ONE || playMode == PlayMode.REPEAT_ALL
+                            GlassIconButton(
                                 onClick = { viewModel.togglePlayMode() },
+                                iconRes = if (playMode == PlayMode.REPEAT_ONE) {
+                                    R.drawable.ic_glass_repeat_one
+                                } else {
+                                    R.drawable.ic_glass_repeat
+                                },
+                                contentDescription = when (playMode) {
+                                    PlayMode.REPEAT_ONE -> "Repeat Track"
+                                    PlayMode.REPEAT_ALL -> "Repeat Queue"
+                                    else -> "Album Sequence"
+                                },
+                                tint = if (isRepeatActive) dynamicPrimary else Color.White.copy(alpha = 0.50f),
+                                iconSize = 22.dp,
+                                visualSize = 40.dp,
+                                isActive = isRepeatActive,
+                                activeAccent = dynamicPrimary,
                                 modifier = Modifier.testTag("play_mode_btn")
-                            ) {
-                                Icon(
-                                    imageVector = when (playMode) {
-                                        PlayMode.REPEAT_ONE -> Icons.Default.RepeatOne
-                                        PlayMode.REPEAT_ALL -> Icons.Default.Repeat
-                                        PlayMode.SEQUENCE, PlayMode.SHUFFLE -> Icons.Default.Repeat
-                                    },
-                                    contentDescription = when (playMode) {
-                                        PlayMode.REPEAT_ONE -> "Repeat Track"
-                                        PlayMode.REPEAT_ALL -> "Repeat Queue"
-                                        else -> "Album Sequence"
-                                    },
-                                    tint = when (playMode) {
-                                        PlayMode.SEQUENCE, PlayMode.SHUFFLE -> Color.White.copy(alpha = 0.45f)
-                                        else -> dynamicPrimary
-                                    },
-                                    modifier = Modifier.size(23.dp)
-                                )
-                            }
+                            )
 
-                            IconButton(
+                            GlassIconButton(
                                 onClick = {
                                     if (isThisAlbumActive) {
                                         viewModel.skipToPreviousTrack()
@@ -654,46 +635,33 @@ fun AlbumDetailNowPlayingSheet(
                                         viewModel.playAlbum(album, 0)
                                     }
                                 },
+                                iconRes = R.drawable.ic_glass_skip_prev,
+                                contentDescription = "Previous Track",
+                                tint = Color.White,
+                                iconSize = 28.dp,
+                                visualSize = 44.dp,
+                                activeAccent = dynamicPrimary,
                                 modifier = Modifier.testTag("now_playing_prev_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.SkipPrevious,
-                                    contentDescription = "Previous Track",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(32.dp)
-                                )
-                            }
+                            )
 
-                            // Master Play / Pause Button with Dynamic Album-Art Gradient
-                            Box(
-                                modifier = Modifier
-                                    .size(66.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        brush = Brush.linearGradient(
-                                            listOf(dynamicPrimary, dynamicSecondary)
-                                        )
-                                    )
-                                    .border(1.2.dp, Color.White.copy(alpha = 0.35f), CircleShape)
-                                    .clickable {
-                                        if (isThisAlbumActive) {
-                                            viewModel.togglePlayPause()
-                                        } else {
-                                            viewModel.resumeAlbum(album)
-                                        }
+                            // Master Morphing Play / Pause Button with Dynamic Album-Art Gradient & Pulse Aura
+                            GlassPlayPauseButton(
+                                isPlaying = isThisAlbumActive && isPlaying,
+                                primaryColor = dynamicPrimary,
+                                secondaryColor = dynamicSecondary,
+                                onClick = {
+                                    if (isThisAlbumActive) {
+                                        viewModel.togglePlayPause()
+                                    } else {
+                                        viewModel.resumeAlbum(album)
                                     }
-                                    .testTag("now_playing_play_pause_btn"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = if (isThisAlbumActive && isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                    contentDescription = if (isThisAlbumActive && isPlaying) "Pause" else "Play",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(36.dp)
-                                )
-                            }
+                                },
+                                buttonSize = 68.dp,
+                                iconSize = 30.dp,
+                                modifier = Modifier.testTag("now_playing_play_pause_btn")
+                            )
 
-                            IconButton(
+                            GlassIconButton(
                                 onClick = {
                                     if (isThisAlbumActive) {
                                         viewModel.skipToNextTrack()
@@ -701,27 +669,26 @@ fun AlbumDetailNowPlayingSheet(
                                         viewModel.playAlbum(album, 0)
                                     }
                                 },
+                                iconRes = R.drawable.ic_glass_skip_next,
+                                contentDescription = "Next Track",
+                                tint = Color.White,
+                                iconSize = 28.dp,
+                                visualSize = 44.dp,
+                                activeAccent = dynamicPrimary,
                                 modifier = Modifier.testTag("now_playing_next_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.SkipNext,
-                                    contentDescription = "Next Track",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(32.dp)
-                                )
-                            }
+                            )
 
-                            IconButton(
+                            GlassIconButton(
                                 onClick = { showSleepTimerSheet = true },
+                                iconRes = R.drawable.ic_glass_moon,
+                                contentDescription = "Sleep Timer",
+                                tint = if (hasActiveSleepTimer) LiquidCyan else Color.White.copy(alpha = 0.65f),
+                                iconSize = 21.dp,
+                                visualSize = 40.dp,
+                                isActive = hasActiveSleepTimer,
+                                activeAccent = LiquidCyan,
                                 modifier = Modifier.testTag("sleep_timer_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Bedtime,
-                                    contentDescription = "Sleep Timer",
-                                    tint = if (hasActiveSleepTimer) LiquidCyan else Color.White.copy(alpha = 0.65f),
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
+                            )
                         }
 
                         Spacer(modifier = Modifier.height(10.dp))
@@ -732,7 +699,11 @@ fun AlbumDetailNowPlayingSheet(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             NowPlayingQuickPill(
-                                icon = if (liveFavoriteState) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                iconRes = if (liveFavoriteState) {
+                                    R.drawable.ic_glass_heart_filled
+                                } else {
+                                    R.drawable.ic_glass_heart_outlined
+                                },
                                 label = "Favorite",
                                 isActive = liveFavoriteState,
                                 activeColor = Color(0xFFF43F5E),
@@ -745,7 +716,7 @@ fun AlbumDetailNowPlayingSheet(
                             )
 
                             NowPlayingQuickPill(
-                                icon = Icons.Default.Lyrics,
+                                iconRes = R.drawable.ic_glass_lyrics,
                                 label = "Lyrics",
                                 isActive = currentLyrics != null && isThisAlbumActive,
                                 activeColor = dynamicPrimary,
@@ -756,7 +727,7 @@ fun AlbumDetailNowPlayingSheet(
                             )
 
                             NowPlayingQuickPill(
-                                icon = Icons.AutoMirrored.Filled.QueueMusic,
+                                iconRes = R.drawable.ic_glass_queue,
                                 label = if (queue.isNotEmpty()) "Queue (${queue.size})" else "Queue",
                                 isActive = queue.isNotEmpty(),
                                 activeColor = dynamicSecondary,
@@ -772,7 +743,7 @@ fun AlbumDetailNowPlayingSheet(
                             )
 
                             NowPlayingQuickPill(
-                                icon = Icons.Default.Equalizer,
+                                iconRes = R.drawable.ic_glass_waves,
                                 label = "Waves",
                                 isActive = showVisualizer,
                                 activeColor = LiquidCyan,
@@ -815,21 +786,22 @@ fun AlbumDetailNowPlayingSheet(
                                 tint = Color.White.copy(alpha = 0.65f),
                                 modifier = Modifier.size(18.dp)
                             )
-                            IconButton(
-                                onClick = { showEqDialog = true },
-                                modifier = Modifier.testTag("now_playing_eq_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.GraphicEq,
-                                    contentDescription = "Equalizer",
-                                    tint = if (equalizerSettings.isEnabled && (equalizerSettings.bassBoost > 0 || equalizerSettings.virtualizer > 0 || equalizerSettings.playbackSpeed != 1.0f)) {
-                                        dynamicPrimary
-                                    } else {
-                                        Color.White.copy(alpha = 0.7f)
-                                    },
-                                    modifier = Modifier.size(22.dp)
+                            val isEqTuned = equalizerSettings.isEnabled && (
+                                equalizerSettings.bassBoost > 0 ||
+                                    equalizerSettings.virtualizer > 0 ||
+                                    equalizerSettings.playbackSpeed != 1.0f
                                 )
-                            }
+                            GlassIconButton(
+                                onClick = { showEqDialog = true },
+                                iconRes = R.drawable.ic_glass_eq,
+                                contentDescription = "Equalizer",
+                                tint = if (isEqTuned) dynamicPrimary else Color.White.copy(alpha = 0.72f),
+                                iconSize = 21.dp,
+                                visualSize = 40.dp,
+                                isActive = isEqTuned,
+                                activeAccent = dynamicPrimary,
+                                modifier = Modifier.testTag("now_playing_eq_btn")
+                            )
                         }
                     }
                 }
@@ -854,19 +826,19 @@ fun AlbumDetailNowPlayingSheet(
                         Row(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
+                                .bounceClickable(targetScale = 0.93f) { viewModel.playAlbum(album, 0) }
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(dynamicPrimary.copy(alpha = 0.18f))
                                 .border(1.dp, dynamicPrimary.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-                                .clickable { viewModel.playAlbum(album, 0) }
                                 .padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.PlayArrow,
+                                painter = painterResource(R.drawable.ic_glass_play),
                                 contentDescription = null,
                                 tint = dynamicPrimary,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(13.dp)
                             )
                             Text(
                                 text = "Play All",
@@ -1082,7 +1054,7 @@ fun AlbumDetailNowPlayingSheet(
 
 @Composable
 private fun NowPlayingQuickPill(
-    icon: ImageVector,
+    @DrawableRes iconRes: Int,
     label: String,
     isActive: Boolean,
     activeColor: Color,
@@ -1092,14 +1064,14 @@ private fun NowPlayingQuickPill(
     Box(
         modifier = modifier
             .height(48.dp)
+            .bounceClickable(targetScale = 0.92f, onClick = onClick)
             .clip(RoundedCornerShape(14.dp))
-            .background(if (isActive) activeColor.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.06f))
+            .background(if (isActive) activeColor.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.06f))
             .border(
                 width = 1.dp,
-                color = if (isActive) activeColor.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.10f),
+                color = if (isActive) activeColor.copy(alpha = 0.48f) else Color.White.copy(alpha = 0.10f),
                 shape = RoundedCornerShape(14.dp)
             )
-            .clickable(onClick = onClick)
             .padding(horizontal = 4.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -1108,7 +1080,7 @@ private fun NowPlayingQuickPill(
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Icon(
-                imageVector = icon,
+                painter = painterResource(iconRes),
                 contentDescription = label,
                 tint = if (isActive) activeColor else TextSecondary,
                 modifier = Modifier.size(18.dp)
@@ -1167,10 +1139,12 @@ private fun AlbumTrackRow(
         ) {
             if (isSelected) {
                 Icon(
-                    imageVector = if (isPlaying) Icons.Default.GraphicEq else Icons.Default.PlayArrow,
+                    painter = painterResource(
+                        if (isPlaying) R.drawable.ic_glass_waves else R.drawable.ic_glass_play
+                    ),
                     contentDescription = null,
                     tint = accentColor,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             } else {
                 Text(
@@ -1221,7 +1195,7 @@ private fun AlbumTrackRow(
 
         if (track.isFavorite) {
             Icon(
-                imageVector = Icons.Default.Favorite,
+                painter = painterResource(R.drawable.ic_glass_heart_filled),
                 contentDescription = "Favorite",
                 tint = Color(0xFFF43F5E),
                 modifier = Modifier.size(14.dp)

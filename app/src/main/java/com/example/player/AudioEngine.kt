@@ -65,11 +65,18 @@ class AudioEngine(context: Context) {
     }
 
     private var exoPlayer: ExoPlayer? = null
+    private var fadingOutPlayer: ExoPlayer? = null
     private var activeAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
     private var appliedPlaybackSpeed: Float = 1.0f
     private val playbackGeneration = AtomicLong(0L)
     private var pendingFadeInGeneration: Long = -1L
+    private var pendingFadeInDurationMs: Long = 150L
+    private var crossfadeTriggeredForGeneration: Long = -1L
     private var volumeRampJob: Job? = null
+    private var crossfadeOutJob: Job? = null
+
+    private val _crossfadeSeconds = MutableStateFlow(2)
+    val crossfadeSeconds: StateFlow<Int> = _crossfadeSeconds.asStateFlow()
 
     private var pcmAudioTrack: AndroidAudioTrack? = null
     private var pcmSynthesizerJob: Job? = null
@@ -217,13 +224,14 @@ class AudioEngine(context: Context) {
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (exoPlayer !== player) return
                 if (!isPcmRunning.get()) {
                     _isPlaying.value = isPlaying
                     if (isPlaying) {
                         val gen = playbackGeneration.get()
                         if (pendingFadeInGeneration == gen) {
                             pendingFadeInGeneration = -1L
-                            startVolumeFadeIn(player, gen, rampDurationMs = 150L)
+                            startVolumeFadeIn(player, gen, rampDurationMs = pendingFadeInDurationMs)
                         }
                     }
                     bumpStateVersion()
@@ -231,7 +239,7 @@ class AudioEngine(context: Context) {
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (isPcmRunning.get()) return
+                if (exoPlayer !== player || isPcmRunning.get()) return
                 when (playbackState) {
                     Player.STATE_READY -> {
                         val actualDur = player.duration
@@ -242,7 +250,7 @@ class AudioEngine(context: Context) {
                             val gen = playbackGeneration.get()
                             if (pendingFadeInGeneration == gen) {
                                 pendingFadeInGeneration = -1L
-                                startVolumeFadeIn(player, gen, rampDurationMs = 150L)
+                                startVolumeFadeIn(player, gen, rampDurationMs = pendingFadeInDurationMs)
                             }
                         }
                         bumpStateVersion()
@@ -272,6 +280,90 @@ class AudioEngine(context: Context) {
 
     fun setPlayMode(mode: PlayMode) {
         _playMode.value = mode
+    }
+
+    fun setCrossfadeSeconds(seconds: Int) {
+        _crossfadeSeconds.value = seconds.coerceIn(0, 8)
+    }
+
+    private fun resolveNextAutoAdvanceIndex(): Int? {
+        if (activePlaylist.isEmpty() || _stopAfterCurrentTrack.value) return null
+        val currentIdx = _activeTrackIndex.value
+        return when (_playMode.value) {
+            PlayMode.REPEAT_ONE -> null
+            PlayMode.REPEAT_ALL -> (currentIdx + 1) % activePlaylist.size
+            PlayMode.SEQUENCE, PlayMode.SHUFFLE -> {
+                if (currentIdx + 1 < activePlaylist.size) currentIdx + 1 else null
+            }
+        }
+    }
+
+    private fun cancelAndReleaseFadingOutPlayer() {
+        crossfadeOutJob?.cancel()
+        crossfadeOutJob = null
+        val outgoing = fadingOutPlayer
+        fadingOutPlayer = null
+        if (outgoing != null) {
+            runOnMain {
+                try {
+                    outgoing.volume = 0f
+                    outgoing.stop()
+                    outgoing.release()
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
+    private fun beginCrossfadeToNextTrack(nextIndex: Int, crossfadeMs: Long) {
+        if (nextIndex !in activePlaylist.indices) return
+        val nextTrack = activePlaylist[nextIndex]
+        if (nextTrack.uriString.startsWith("sample://")) return
+
+        runOnMain {
+            val outgoing = exoPlayer ?: return@runOnMain
+            cancelAndReleaseFadingOutPlayer()
+
+            // Detach current player so it smoothly fades out while a fresh player takes audio focus
+            fadingOutPlayer = outgoing
+            exoPlayer = null
+            releaseAudioFx()
+            activeAudioSessionId = C.AUDIO_SESSION_ID_UNSET
+
+            val startVol = outgoing.volume.coerceIn(0f, 1f)
+            try {
+                val passiveAttrs = Media3AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build()
+                outgoing.setAudioAttributes(passiveAttrs, /* handleAudioFocus = */ false)
+            } catch (_: Exception) {}
+
+            crossfadeOutJob = mainScope.launch {
+                val steps = 20
+                val stepDelay = (crossfadeMs / steps).coerceAtLeast(35L)
+                for (step in 1..steps) {
+                    if (!isActive || fadingOutPlayer !== outgoing) break
+                    val remaining = 1f - (step.toFloat() / steps.toFloat())
+                    try {
+                        outgoing.volume = (startVol * remaining * remaining).coerceIn(0f, 1f)
+                    } catch (_: Exception) {
+                        break
+                    }
+                    delay(stepDelay)
+                }
+                try {
+                    outgoing.volume = 0f
+                    outgoing.stop()
+                    outgoing.release()
+                } catch (_: Exception) {}
+                if (fadingOutPlayer === outgoing) {
+                    fadingOutPlayer = null
+                }
+            }
+
+            _activeTrackIndex.value = nextIndex
+            playTrack(nextTrack, startPositionMs = 0L, fadeInDurationMs = crossfadeMs, preserveCrossfadeOut = true)
+        }
     }
 
     fun playAlbum(album: Album, startTrackIndex: Int = 0, startPositionMs: Long = 0L) {
@@ -505,8 +597,16 @@ class AudioEngine(context: Context) {
         }
     }
 
-    fun playTrack(track: AudioTrack, startPositionMs: Long = 0L) {
+    fun playTrack(
+        track: AudioTrack,
+        startPositionMs: Long = 0L,
+        fadeInDurationMs: Long = 150L,
+        preserveCrossfadeOut: Boolean = false
+    ) {
         ensureProgressLoopRunning()
+        if (!preserveCrossfadeOut) {
+            cancelAndReleaseFadingOutPlayer()
+        }
         _volume.value = readSystemMusicVolumeFraction()
 
         _currentTrack.value = track
@@ -521,7 +621,7 @@ class AudioEngine(context: Context) {
             startSynthesizedPlayback(track, startPositionMs)
         } else {
             stopPcmSynthOnly()
-            startExoPlayerPlayback(track, startPositionMs)
+            startExoPlayerPlayback(track, startPositionMs, fadeInDurationMs)
         }
     }
 
@@ -598,8 +698,13 @@ class AudioEngine(context: Context) {
         }
     }
 
-    private fun startExoPlayerPlayback(track: AudioTrack, startPositionMs: Long) {
+    private fun startExoPlayerPlayback(
+        track: AudioTrack,
+        startPositionMs: Long,
+        fadeInDurationMs: Long = 150L
+    ) {
         val generation = playbackGeneration.incrementAndGet()
+        crossfadeTriggeredForGeneration = -1L
         runOnMain {
             if (playbackGeneration.get() != generation) return@runOnMain
             volumeRampJob?.cancel()
@@ -608,6 +713,7 @@ class AudioEngine(context: Context) {
                 // Mute synchronously BEFORE preparing the new track so frame 0 is guaranteed silent
                 player.volume = 0f
                 pendingFadeInGeneration = generation
+                pendingFadeInDurationMs = fadeInDurationMs.coerceIn(120L, 6000L)
 
                 val targetSpeed = currentEqualizerSettings.playbackSpeed.coerceIn(0.5f, 2.0f)
                 if (abs(targetSpeed - appliedPlaybackSpeed) > 0.01f) {
@@ -755,6 +861,7 @@ class AudioEngine(context: Context) {
                 exoPlayer?.pause()
             } catch (_: Exception) {}
         }
+        cancelAndReleaseFadingOutPlayer()
         try {
             pcmAudioTrack?.let {
                 if (it.playState == AndroidAudioTrack.PLAYSTATE_PLAYING) {
@@ -852,6 +959,7 @@ class AudioEngine(context: Context) {
 
     fun stopPlayback() {
         _isPlaying.value = false
+        cancelAndReleaseFadingOutPlayer()
         stopPcmSynthOnly()
         stopExoPlayerOnly()
     }
@@ -1061,6 +1169,23 @@ class AudioEngine(context: Context) {
                             val dur = player.duration
                             if (pos >= 0L) _currentPositionMs.value = pos
                             if (dur != C.TIME_UNSET && dur > 0L) _durationMs.value = dur
+
+                            val cfSeconds = _crossfadeSeconds.value
+                            if (cfSeconds > 0 && dur != C.TIME_UNSET && dur > 0L) {
+                                val crossfadeMs = cfSeconds * 1000L
+                                val remainingMs = dur - pos
+                                val currentGen = playbackGeneration.get()
+                                if (dur > crossfadeMs * 2 + 2000L &&
+                                    remainingMs in 150L..crossfadeMs &&
+                                    crossfadeTriggeredForGeneration != currentGen
+                                ) {
+                                    val nextIdx = resolveNextAutoAdvanceIndex()
+                                    if (nextIdx != null) {
+                                        crossfadeTriggeredForGeneration = currentGen
+                                        beginCrossfadeToNextTrack(nextIdx, crossfadeMs)
+                                    }
+                                }
+                            }
                         }
                     }
 

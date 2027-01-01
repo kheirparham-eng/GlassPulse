@@ -255,3 +255,53 @@ fun TrackCoverArt(
         overlay()
     }
 }
+
+/**
+ * Full-bleed cover art image loader backed by the exact same 3-tier LRU cache
+ * (Coil albumArtUri -> Android 10+ ContentResolver.loadThumbnail -> MediaMetadataRetriever ID3 art).
+ * Ideal for AlbumCard, VinylDiscArt, Hero Cards, and Playlist covers.
+ */
+@Composable
+fun TrackCoverImage(
+    track: AudioTrack?,
+    modifier: Modifier = Modifier,
+    fallbackArtUri: String? = null,
+    targetPx: Int = 512,
+    contentDescription: String? = null,
+    fallback: @Composable BoxScope.() -> Unit
+) {
+    val context = LocalContext.current
+    val resolvedTrack = track ?: fallbackArtUri?.takeIf { it.isNotBlank() }?.let { artUri ->
+        AudioTrack(
+            id = artUri.hashCode().toLong(),
+            title = "",
+            uriString = "",
+            albumArtUri = artUri
+        )
+    }
+
+    val cacheKey = resolvedTrack?.let { TrackCoverCache.keyFor(it, targetPx) }
+    val bitmap by produceState<Bitmap?>(
+        initialValue = cacheKey?.let { TrackCoverCache.get(it) },
+        key1 = cacheKey
+    ) {
+        if (value == null && resolvedTrack != null) {
+            value = loadTrackCoverBitmap(context, resolvedTrack, targetPx)
+        }
+    }
+
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        val coverBitmap = bitmap
+        if (coverBitmap != null && !coverBitmap.isRecycled) {
+            Image(
+                bitmap = coverBitmap.asImageBitmap(),
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            fallback()
+        }
+    }
+}
+

@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -53,16 +54,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
+import com.example.R
 import com.example.model.AudioTrack
 import com.example.ui.components.AddToPlaylistSheet
+import com.example.ui.components.GlassIconButton
 import com.example.ui.components.SongInfoDialog
+import com.example.ui.components.TrackCoverArt
 import com.example.ui.theme.LiquidCyan
 import com.example.ui.theme.LocalGlassPalette
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.bounceClickable
 import com.example.ui.theme.liquidGlass
 
 private val HeartRose = Color(0xFFF43F5E)
@@ -126,10 +129,10 @@ fun FavoritesTabContent(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Favorite,
+                            painter = painterResource(R.drawable.ic_glass_heart_filled),
                             contentDescription = null,
                             tint = Color.White,
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(26.dp)
                         )
                     }
 
@@ -164,9 +167,7 @@ fun FavoritesTabContent(
                             modifier = Modifier
                                 .weight(1f)
                                 .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(HeartRose)
-                                .clickable {
+                                .bounceClickable(targetScale = 0.93f) {
                                     viewModel.playTrackList(
                                         id = "favorites_all",
                                         title = "Favorites",
@@ -175,6 +176,8 @@ fun FavoritesTabContent(
                                         startIndex = 0
                                     )
                                 }
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(HeartRose)
                                 .padding(vertical = 11.dp)
                                 .testTag("favorites_play_all_btn"),
                             contentAlignment = Alignment.Center
@@ -183,7 +186,7 @@ fun FavoritesTabContent(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                Icon(painter = painterResource(R.drawable.ic_glass_play), contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                                 Text("Play All", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                             }
                         }
@@ -192,10 +195,7 @@ fun FavoritesTabContent(
                             modifier = Modifier
                                 .weight(1f)
                                 .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color.White.copy(alpha = 0.08f))
-                                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
-                                .clickable {
+                                .bounceClickable(targetScale = 0.93f) {
                                     viewModel.playTrackList(
                                         id = "favorites_shuffle",
                                         title = "Favorites • Shuffle",
@@ -204,6 +204,9 @@ fun FavoritesTabContent(
                                         shuffle = true
                                     )
                                 }
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
                                 .padding(vertical = 11.dp)
                                 .testTag("favorites_shuffle_btn"),
                             contentAlignment = Alignment.Center
@@ -212,7 +215,7 @@ fun FavoritesTabContent(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(Icons.Default.Shuffle, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(17.dp))
+                                Icon(painter = painterResource(R.drawable.ic_glass_shuffle), contentDescription = null, tint = TextPrimary, modifier = Modifier.size(16.dp))
                                 Text("Shuffle", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                             }
                         }
@@ -257,20 +260,12 @@ fun FavoritesTabContent(
         } else {
             itemsIndexed(favoriteTracks, key = { _, t -> t.id }) { index, track ->
                 val isCurrent = currentTrack?.id == track.id
-                var artFailed by remember(track.albumArtUri) { mutableStateOf(false) }
                 var showMenu by remember { mutableStateOf(false) }
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(if (isCurrent) palette.primary.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.04f))
-                        .border(
-                            width = if (isCurrent) 1.dp else 0.dp,
-                            color = if (isCurrent) palette.primary.copy(alpha = 0.4f) else Color.Transparent,
-                            shape = RoundedCornerShape(16.dp)
-                        )
-                        .clickable {
+                        .bounceClickable(targetScale = 0.975f) {
                             viewModel.playTrackList(
                                 id = "favorites_all",
                                 title = "Favorites",
@@ -279,37 +274,24 @@ fun FavoritesTabContent(
                                 startIndex = index
                             )
                         }
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (isCurrent) palette.primary.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.04f))
+                        .border(
+                            width = if (isCurrent) 1.dp else 0.dp,
+                            color = if (isCurrent) palette.primary.copy(alpha = 0.4f) else Color.Transparent,
+                            shape = RoundedCornerShape(16.dp)
+                        )
                         .padding(start = 10.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.White.copy(alpha = 0.08f)),
-                        contentAlignment = Alignment.Center
+                    TrackCoverArt(
+                        track = track,
+                        size = 48.dp,
+                        cornerRadius = 12.dp,
+                        borderColor = if (isCurrent) palette.primary.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.16f),
+                        contentDescription = track.title
                     ) {
-                        if (!track.albumArtUri.isNullOrBlank() && !artFailed) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(LocalContext.current)
-                                    .data(track.albumArtUri)
-                                    .crossfade(true)
-                                    .build(),
-                                contentDescription = track.title,
-                                contentScale = ContentScale.Crop,
-                                onError = { artFailed = true },
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.MusicNote,
-                                contentDescription = null,
-                                tint = TextMuted,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-
                         if (isCurrent) {
                             Box(
                                 modifier = Modifier
@@ -318,10 +300,10 @@ fun FavoritesTabContent(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = if (isPlaying) Icons.Default.GraphicEq else Icons.Default.PlayArrow,
+                                    painter = painterResource(if (isPlaying) R.drawable.ic_glass_waves else R.drawable.ic_glass_play),
                                     contentDescription = null,
                                     tint = palette.primary,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
@@ -352,14 +334,14 @@ fun FavoritesTabContent(
                         fontFamily = FontFamily.Monospace
                     )
 
-                    IconButton(onClick = { viewModel.toggleFavoriteTrack(track) }) {
-                        Icon(
-                            imageVector = Icons.Default.Favorite,
-                            contentDescription = "Remove from Favorites",
-                            tint = HeartRose,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
+                    GlassIconButton(
+                        onClick = { viewModel.toggleFavoriteTrack(track) },
+                        iconRes = R.drawable.ic_glass_heart_filled,
+                        contentDescription = "Remove from Favorites",
+                        tint = HeartRose,
+                        iconSize = 19.dp,
+                        visualSize = 36.dp
+                    )
 
                     Box {
                         IconButton(onClick = { showMenu = true }) {

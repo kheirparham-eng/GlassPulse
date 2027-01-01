@@ -49,20 +49,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
+import com.example.R
 import com.example.model.Album
 import com.example.model.AlbumListeningProgress
-import com.example.ui.theme.AccentOrange
+import com.example.ui.theme.LocalGlassPalette
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.bounceClickable
 import com.example.ui.theme.liquidGlass
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -84,8 +83,9 @@ fun AlbumCard(
 ) {
     var showMenu by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
-    val artUri = album.albumArtUri?.ifBlank { null }
-    var artLoadFailed by remember(artUri) { mutableStateOf(false) }
+    val palette = LocalGlassPalette.current
+    val accent = palette.primary
+    val leadTrack = album.tracks.firstOrNull()
 
     Column(
         modifier = modifier
@@ -103,33 +103,28 @@ fun AlbumCard(
                 .fillMaxWidth()
                 .aspectRatio(1f)
                 .shadow(
-                    elevation = if (isCurrentlyPlaying) 16.dp else 8.dp,
+                    elevation = if (isCurrentlyPlaying) 18.dp else 9.dp,
                     shape = RoundedCornerShape(18.dp),
-                    ambientColor = if (isCurrentlyPlaying) AccentOrange else Color.Black,
-                    spotColor = if (isCurrentlyPlaying) Color(0xFFA855F7) else Color.Transparent
+                    ambientColor = if (isCurrentlyPlaying) accent else Color.Black,
+                    spotColor = if (isCurrentlyPlaying) palette.secondary else Color.Transparent
                 )
                 .liquidGlass(
                     shape = RoundedCornerShape(18.dp),
                     backgroundColor = Color(0x28181A28),
-                    borderColor = if (isCurrentlyPlaying) AccentOrange.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.18f),
+                    borderColor = if (isCurrentlyPlaying) accent.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.20f),
                     borderWidth = if (isCurrentlyPlaying) 1.6.dp else 1.dp
                 ),
             contentAlignment = Alignment.Center
         ) {
-            if (!artUri.isNullOrEmpty() && !artLoadFailed) {
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(artUri)
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = album.name,
-                    contentScale = ContentScale.Crop,
-                    onError = { artLoadFailed = true },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(18.dp))
-                )
-            } else {
+            TrackCoverImage(
+                track = leadTrack,
+                fallbackArtUri = album.albumArtUri,
+                targetPx = 420,
+                contentDescription = album.name,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(18.dp))
+            ) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -145,10 +140,10 @@ fun AlbumCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Album,
+                        painter = painterResource(R.drawable.ic_glass_albums_filled),
                         contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.75f),
-                        modifier = Modifier.size(54.dp)
+                        tint = Color.White.copy(alpha = 0.80f),
+                        modifier = Modifier.size(52.dp)
                     )
                 }
             }
@@ -183,13 +178,13 @@ fun AlbumCard(
                                 .size(26.dp)
                                 .clip(CircleShape)
                                 .background(Color.Black.copy(alpha = 0.72f))
-                                .border(1.dp, AccentOrange.copy(alpha = 0.8f), CircleShape),
+                                .border(1.dp, accent.copy(alpha = 0.85f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.PushPin,
                                 contentDescription = "Pinned",
-                                tint = AccentOrange,
+                                tint = accent,
                                 modifier = Modifier.size(13.dp)
                             )
                         }
@@ -199,11 +194,11 @@ fun AlbumCard(
                             modifier = Modifier
                                 .size(26.dp)
                                 .clip(CircleShape)
-                                .background(AccentOrange.copy(alpha = 0.90f)),
+                                .background(accent.copy(alpha = 0.92f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Default.GraphicEq,
+                                painter = painterResource(R.drawable.ic_glass_waves),
                                 contentDescription = "Playing",
                                 tint = Color.White,
                                 modifier = Modifier.size(14.dp)
@@ -269,20 +264,24 @@ fun AlbumCard(
                             .background(
                                 brush = Brush.horizontalGradient(
                                     if (albumProgress.isCompleted) listOf(Color(0xFF10B981), Color(0xFF34D399))
-                                    else listOf(AccentOrange, Color(0xFF38BDF8))
+                                    else listOf(accent, Color(0xFF38BDF8))
                                 )
                             )
                     )
                 }
             }
 
-            // Bottom Quick Play Button (48.dp touch target wrapping 36.dp circle visual)
+            // Bottom Quick Play Button (48dp touch target + silky spring bounce)
             val hasSavedProgress = albumProgress?.hasProgress == true && !albumProgress.isCompleted
-            IconButton(
-                onClick = if (hasSavedProgress) onResumeAlbum else onPlayAlbum,
+            Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(2.dp)
+                    .size(48.dp)
+                    .bounceClickable(targetScale = 0.86f) {
+                        if (hasSavedProgress) onResumeAlbum() else onPlayAlbum()
+                    },
+                contentAlignment = Alignment.Center
             ) {
                 Box(
                     modifier = Modifier
@@ -291,16 +290,17 @@ fun AlbumCard(
                         .background(
                             brush = Brush.linearGradient(
                                 if (hasSavedProgress) listOf(Color(0xFF38BDF8), Color(0xFF0284C7))
-                                else listOf(AccentOrange, Color(0xFFEA580C))
+                                else listOf(accent, palette.secondary)
                             )
-                        ),
+                        )
+                        .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.PlayArrow,
+                        painter = painterResource(R.drawable.ic_glass_play),
                         contentDescription = if (hasSavedProgress) "Resume Album" else "Play Album",
                         tint = Color.White,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                 }
             }
@@ -387,7 +387,7 @@ fun AlbumCard(
                     )
                     DropdownMenuItem(
                         text = { Text("Restart from Beginning", color = TextPrimary) },
-                        leadingIcon = { Icon(Icons.Default.Replay, contentDescription = null, tint = AccentOrange) },
+                        leadingIcon = { Icon(Icons.Default.Replay, contentDescription = null, tint = accent) },
                         onClick = {
                             showMenu = false
                             onRestartAlbum()
@@ -404,7 +404,7 @@ fun AlbumCard(
                 } else {
                     DropdownMenuItem(
                         text = { Text("Play Full Album", color = TextPrimary) },
-                        leadingIcon = { Icon(Icons.Default.PlayArrow, contentDescription = null, tint = AccentOrange) },
+                        leadingIcon = { Icon(Icons.Default.PlayArrow, contentDescription = null, tint = accent) },
                         onClick = {
                             showMenu = false
                             onPlayAlbum()
@@ -413,7 +413,7 @@ fun AlbumCard(
                     if (albumProgress?.isCompleted == true) {
                         DropdownMenuItem(
                             text = { Text("Play Again from Start", color = TextPrimary) },
-                            leadingIcon = { Icon(Icons.Default.Replay, contentDescription = null, tint = AccentOrange) },
+                            leadingIcon = { Icon(Icons.Default.Replay, contentDescription = null, tint = accent) },
                             onClick = {
                                 showMenu = false
                                 onRestartAlbum()
@@ -487,7 +487,7 @@ fun AlbumCard(
         // Album Title
         Text(
             text = album.name,
-            color = if (isCurrentlyPlaying) AccentOrange else TextPrimary,
+            color = if (isCurrentlyPlaying) accent else TextPrimary,
             fontSize = 13.5.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,

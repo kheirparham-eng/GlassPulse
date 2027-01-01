@@ -20,16 +20,20 @@ import com.example.model.Album
 import com.example.model.AlbumListeningProgress
 import com.example.model.AlbumSortOption
 import com.example.model.AppThemeStyle
+import com.example.model.ArtistListeningStat
 import com.example.model.ArtistProfile
 import com.example.model.AudioFolder
 import com.example.model.AudioTrack
 import com.example.model.EqualizerSettings
 import com.example.model.LibraryTab
+import com.example.model.ListeningStatsSummary
 import com.example.model.LyricsParser
 import com.example.model.PlayMode
+import com.example.model.SmartMix
 import com.example.model.SongLyrics
 import com.example.model.ToastIconType
 import com.example.model.ToastNotification
+import com.example.model.TrackPlayStat
 import com.example.player.AudioEngine
 import com.example.scanner.AudioScanner
 import kotlinx.coroutines.Dispatchers
@@ -107,6 +111,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     val queue: StateFlow<List<AudioTrack>> = audioEngine.queue
     val sleepTimerRemainingSeconds: StateFlow<Int?> = audioEngine.sleepTimerRemainingSeconds
     val stopAfterCurrentTrack: StateFlow<Boolean> = audioEngine.stopAfterCurrentTrack
+    val crossfadeSeconds: StateFlow<Int> = audioEngine.crossfadeSeconds
 
     // Artwork presentation mode: true = Vinyl Record Spin, false = Glossy Sleeve Cover
     private val _isArtworkVinylMode = MutableStateFlow(prefs.getBoolean("is_vinyl_mode", false))
@@ -158,6 +163,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     val pinnedAlbums: StateFlow<List<Album>>
     val continueListeningAlbums: StateFlow<List<Album>>
     val recentlyAddedAlbums: StateFlow<List<Album>>
+
+    // Real-time Listening Stats & Smart Mixes
+    val listeningStats: StateFlow<ListeningStatsSummary>
+    val smartMixes: StateFlow<List<SmartMix>>
 
     // Stats
     val totalAlbumsCount: StateFlow<Int>
@@ -455,6 +464,149 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 .sortedWith(String.CASE_INSENSITIVE_ORDER)
         }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
+        // Restore persisted smooth crossfade setting
+        audioEngine.setCrossfadeSeconds(prefs.getInt("crossfade_seconds", 2))
+
+        // Reactive Listening Stats & Most Played summary
+        listeningStats = combine(
+            allVisibleTracks,
+            repository.allPlaybackStats
+        ) { visibleTracks, statsList ->
+            val trackMap = visibleTracks.associateBy { it.id }
+            val resolved = statsList.mapNotNull { entity ->
+                val track = trackMap[entity.trackId] ?: return@mapNotNull null
+                if (entity.playCount <= 0 && entity.totalListeningDurationMs <= 0L) return@mapNotNull null
+                TrackPlayStat(
+                    track = track,
+                    playCount = entity.playCount,
+                    totalListeningMs = entity.totalListeningDurationMs,
+                    lastPlayedTimestamp = entity.lastPlayedTimestamp
+                )
+            }
+            val topTracks = resolved
+                .filter { it.playCount > 0 || it.totalListeningMs >= 5000L }
+                .sortedWith(
+                    compareByDescending<TrackPlayStat> { it.playCount }
+                        .thenByDescending { it.totalListeningMs }
+                        .thenByDescending { it.lastPlayedTimestamp }
+                )
+            val recentlyPlayed = resolved
+                .filter { it.lastPlayedTimestamp > 0L }
+                .sortedByDescending { it.lastPlayedTimestamp }
+            val topArtists = resolved
+                .groupBy { it.track.artist.ifBlank { "Unknown Artist" } }
+                .map { (artistName, items) ->
+                    val leadTrack = items.maxByOrNull { it.playCount * 60_000L + it.totalListeningMs }?.track
+                    ArtistListeningStat(
+                        artist = artistName,
+                        playCount = items.sumOf { it.playCount },
+                        totalListeningMs = items.sumOf { it.totalListeningMs },
+                        sampleTrack = leadTrack
+                    )
+                }
+                .filter { it.playCount > 0 || it.totalListeningMs >= 5000L }
+                .sortedWith(
+                    compareByDescending<ArtistListeningStat> { it.playCount }
+                        .thenByDescending { it.totalListeningMs }
+                )
+
+            ListeningStatsSummary(
+                totalPlays = statsList.sumOf { it.playCount },
+                totalListeningMs = statsList.sumOf { it.totalListeningDurationMs },
+                uniqueTracksPlayed = resolved.size,
+                topTracks = topTracks,
+                topArtists = topArtists,
+                recentlyPlayed = recentlyPlayed
+            )
+        }.stateIn(viewModelScope, SharingStarted.Lazily, ListeningStatsSummary())
+
+        // Smart Mixes derived from listening stats & library traits
+        smartMixes = combine(
+            allVisibleTracks,
+            favoriteTracks,
+            listeningStats
+        ) { visibleTracks, favorites, stats ->
+            if (visibleTracks.isEmpty()) return@combine emptyList()
+            val mixes = mutableListOf<SmartMix>()
+
+            val mostPlayedTracks = stats.topTracks.map { it.track }.take(25)
+            if (mostPlayedTracks.isNotEmpty()) {
+                mixes.add(
+                    SmartMix(
+                        id = "smart_most_played",
+                        title = "Most Played",
+                        subtitle = "${stats.totalPlays} total plays • On repeat",
+                        badge = "TOP MIX",
+                        tracks = mostPlayedTracks,
+                        primaryColor = Color(0xFFF97316),
+                        secondaryColor = Color(0xFFEC4899)
+                    )
+                )
+            }
+
+            val recentTracks = stats.recentlyPlayed.map { it.track }.take(25)
+            if (recentTracks.isNotEmpty()) {
+                mixes.add(
+                    SmartMix(
+                        id = "smart_recently_played",
+                        title = "Recently Played",
+                        subtitle = "${recentTracks.size} tracks from recent sessions",
+                        badge = "HISTORY",
+                        tracks = recentTracks,
+                        primaryColor = Color(0xFF06B6D4),
+                        secondaryColor = Color(0xFF6366F1)
+                    )
+                )
+            }
+
+            val hiResTracks = visibleTracks.filter { it.isHiRes }
+            if (hiResTracks.isNotEmpty()) {
+                mixes.add(
+                    SmartMix(
+                        id = "smart_hires_gems",
+                        title = "Hi-Res Showcase",
+                        subtitle = "${hiResTracks.size} lossless & studio tracks",
+                        badge = "LOSSLESS",
+                        tracks = hiResTracks.take(30),
+                        primaryColor = Color(0xFF38BDF8),
+                        secondaryColor = Color(0xFFA855F7)
+                    )
+                )
+            }
+
+            val playedIds = stats.topTracks.map { it.track.id }.toSet()
+            val forgotten = visibleTracks.filter { it.id !in playedIds }.ifEmpty { visibleTracks }
+            if (forgotten.isNotEmpty()) {
+                mixes.add(
+                    SmartMix(
+                        id = "smart_rediscover",
+                        title = "Rediscover Mix",
+                        subtitle = "${forgotten.size} fresh picks from your library",
+                        badge = "DISCOVER",
+                        tracks = forgotten.take(30),
+                        primaryColor = Color(0xFF10B981),
+                        secondaryColor = Color(0xFF06B6D4)
+                    )
+                )
+            }
+
+            if (favorites.isNotEmpty() && mixes.size < 4) {
+                mixes.add(
+                    SmartMix(
+                        id = "smart_favorites",
+                        title = "Liked Mix",
+                        subtitle = "${favorites.size} favorite songs",
+                        badge = "LIKED",
+                        tracks = favorites,
+                        primaryColor = Color(0xFFF43F5E),
+                        secondaryColor = Color(0xFFA855F7)
+                    )
+                )
+            }
+
+            mixes
+        }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
         // Listen for full album completion to persist 100% progress & notify UI
         audioEngine.setOnAlbumCompletedListener { completedAlbum ->
             if (completedAlbum.tracks.isNotEmpty() && !completedAlbum.id.startsWith("playlist_") && !completedAlbum.id.startsWith("favorites_")) {
@@ -476,8 +628,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             showToast("Playback finished", ToastIconType.SUCCESS)
         }
 
-        // Continuous Album Listening Progress Tracker
+        // Continuous Album Progress & Listening Stats Tracker
         viewModelScope.launch {
+            var trackedTrackId: Long? = null
+            var accumulatedSessionMs = 0L
+            var pendingDbDeltaMs = 0L
+            var playCountedForTrack = false
+
             while (true) {
                 delay(1500)
                 try {
@@ -485,11 +642,44 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     val track = audioEngine.currentTrack.value
                     val isPlaying = audioEngine.isPlaying.value
                     val pos = audioEngine.currentPositionMs.value
+
+                    // Reset per-song session counters on track change
+                    if (track?.id != trackedTrackId) {
+                        val prevId = trackedTrackId
+                        if (prevId != null && pendingDbDeltaMs > 0L) {
+                            repository.recordTrackListening(prevId, pendingDbDeltaMs, completedOrOver30s = false)
+                        }
+                        trackedTrackId = track?.id
+                        accumulatedSessionMs = 0L
+                        pendingDbDeltaMs = 0L
+                        playCountedForTrack = false
+                    }
+
+                    // Record active listening duration & count play once >= 10s heard
+                    if (track != null && isPlaying) {
+                        accumulatedSessionMs += 1500L
+                        pendingDbDeltaMs += 1500L
+                        val minPlayThresholdMs = (track.durationMs / 3L).coerceIn(4_000L, 10_000L)
+                        val shouldCountPlay = !playCountedForTrack && accumulatedSessionMs >= minPlayThresholdMs
+                        if (shouldCountPlay || pendingDbDeltaMs >= 4500L) {
+                            if (shouldCountPlay) playCountedForTrack = true
+                            val deltaToSave = pendingDbDeltaMs
+                            pendingDbDeltaMs = 0L
+                            repository.recordTrackListening(
+                                trackId = track.id,
+                                durationMs = deltaToSave,
+                                completedOrOver30s = shouldCountPlay
+                            )
+                        }
+                    }
+
                     val isTrackableAlbum = album != null &&
                             !album.id.startsWith("artist_") &&
                             !album.id.startsWith("playlist_") &&
                             !album.id.startsWith("favorites_") &&
-                            !album.id.startsWith("queue_")
+                            !album.id.startsWith("queue_") &&
+                            !album.id.startsWith("smart_") &&
+                            !album.id.startsWith("home_")
                     if (isTrackableAlbum && track != null && isPlaying && album!!.tracks.isNotEmpty()) {
                         val trackIdx = album.tracks.indexOfFirst { it.id == track.id }.let {
                             if (it >= 0) it else activeTrackIndex.value
@@ -576,6 +766,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         prefs.edit().putBoolean("show_visualizer", next).apply()
         showToast(
             if (next) "Live Visualizer Enabled" else "Live Visualizer Hidden",
+            ToastIconType.SETTINGS
+        )
+    }
+
+    fun setCrossfadeSeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(0, 8)
+        prefs.edit().putInt("crossfade_seconds", clamped).apply()
+        audioEngine.setCrossfadeSeconds(clamped)
+        showToast(
+            if (clamped == 0) "Crossfade Disabled" else "Smooth Crossfade: ${clamped}s",
             ToastIconType.SETTINGS
         )
     }

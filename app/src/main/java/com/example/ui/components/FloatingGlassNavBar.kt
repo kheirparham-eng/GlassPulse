@@ -2,52 +2,45 @@ package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.filled.Album
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.outlined.Album
-import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.model.LibraryTab
 import com.example.ui.theme.LocalGlassPalette
 import com.example.ui.theme.TextMuted
+import com.example.ui.theme.bounceClickable
 
 @Composable
 fun FloatingGlassNavBar(
@@ -57,7 +50,7 @@ fun FloatingGlassNavBar(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalGlassPalette.current
-    val navShape = RoundedCornerShape(28.dp)
+    val navShape = RoundedCornerShape(30.dp)
 
     Box(
         modifier = modifier
@@ -65,19 +58,19 @@ fun FloatingGlassNavBar(
             .widthIn(max = 560.dp)
             .padding(horizontal = 14.dp, vertical = 6.dp)
             .shadow(
-                elevation = 18.dp,
+                elevation = 20.dp,
                 shape = navShape,
-                ambientColor = palette.primary.copy(alpha = 0.25f),
-                spotColor = Color.Black.copy(alpha = 0.85f)
+                ambientColor = palette.primary.copy(alpha = 0.30f),
+                spotColor = Color.Black.copy(alpha = 0.88f)
             )
             .clip(navShape)
             .background(palette.navSurface)
             .background(
                 brush = Brush.horizontalGradient(
                     colors = listOf(
-                        palette.primary.copy(alpha = 0.08f),
+                        palette.primary.copy(alpha = 0.10f),
                         Color.Transparent,
-                        palette.secondary.copy(alpha = 0.08f)
+                        palette.secondary.copy(alpha = 0.10f)
                     )
                 )
             )
@@ -85,8 +78,8 @@ fun FloatingGlassNavBar(
                 width = 1.dp,
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.22f),
-                        Color.White.copy(alpha = 0.07f)
+                        Color.White.copy(alpha = 0.28f),
+                        Color.White.copy(alpha = 0.06f)
                     )
                 ),
                 shape = navShape
@@ -105,6 +98,7 @@ fun FloatingGlassNavBar(
                     tab = tab,
                     isSelected = isSelected,
                     accentColor = palette.primary,
+                    secondaryAccent = palette.secondary,
                     badgeCount = if (tab == LibraryTab.FAVORITES) favoritesCount else 0,
                     onClick = { onSelectTab(tab) },
                     modifier = Modifier.weight(1f)
@@ -119,17 +113,26 @@ private fun GlassNavTabItem(
     tab: LibraryTab,
     isSelected: Boolean,
     accentColor: Color,
+    secondaryAccent: Color,
     badgeCount: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val iconScale by animateFloatAsState(
-        targetValue = if (isSelected) 1.12f else 1.0f,
+        targetValue = if (isSelected) 1.15f else 1.0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "navIconScale"
+    )
+    val iconLift by animateDpAsState(
+        targetValue = if (isSelected) (-1.5).dp else 0.dp,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium
         ),
-        label = "navIconScale"
+        label = "navIconLift"
     )
     val contentColor by animateColorAsState(
         targetValue = if (isSelected) accentColor else TextMuted,
@@ -137,34 +140,42 @@ private fun GlassNavTabItem(
         label = "navContentColor"
     )
     val pillBg by animateColorAsState(
-        targetValue = if (isSelected) accentColor.copy(alpha = 0.18f) else Color.Transparent,
+        targetValue = if (isSelected) accentColor.copy(alpha = 0.20f) else Color.Transparent,
         animationSpec = tween(220),
         label = "navPillBg"
     )
     val pillBorder by animateColorAsState(
-        targetValue = if (isSelected) accentColor.copy(alpha = 0.40f) else Color.Transparent,
+        targetValue = if (isSelected) accentColor.copy(alpha = 0.48f) else Color.Transparent,
         animationSpec = tween(220),
         label = "navPillBorder"
     )
 
-    val icon: ImageVector = when (tab) {
-        LibraryTab.HOME -> if (isSelected) Icons.Filled.Home else Icons.Outlined.Home
-        LibraryTab.ALBUMS -> if (isSelected) Icons.Filled.Album else Icons.Outlined.Album
-        LibraryTab.PLAYLISTS -> Icons.AutoMirrored.Filled.QueueMusic
-        LibraryTab.FAVORITES -> if (isSelected) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder
+    val iconRes = when (tab) {
+        LibraryTab.HOME -> if (isSelected) R.drawable.ic_glass_home_filled else R.drawable.ic_glass_home_outlined
+        LibraryTab.ALBUMS -> if (isSelected) R.drawable.ic_glass_albums_filled else R.drawable.ic_glass_albums_outlined
+        LibraryTab.PLAYLISTS -> if (isSelected) R.drawable.ic_glass_playlists_filled else R.drawable.ic_glass_playlists_outlined
+        LibraryTab.FAVORITES -> if (isSelected) R.drawable.ic_glass_heart_filled else R.drawable.ic_glass_heart_outlined
     }
 
     Box(
         modifier = modifier
-            .height(50.dp)
-            .clip(RoundedCornerShape(22.dp))
+            .height(52.dp)
+            .bounceClickable(targetScale = 0.90f, onClick = onClick)
+            .clip(RoundedCornerShape(24.dp))
             .background(pillBg)
-            .border(1.dp, pillBorder, RoundedCornerShape(22.dp))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
+            .then(
+                if (isSelected) {
+                    Modifier.background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                accentColor.copy(alpha = 0.16f),
+                                secondaryAccent.copy(alpha = 0.06f)
+                            )
+                        )
+                    )
+                } else Modifier
             )
+            .border(1.dp, pillBorder, RoundedCornerShape(24.dp))
             .testTag("nav_tab_${tab.name.lowercase()}"),
         contentAlignment = Alignment.Center
     ) {
@@ -172,14 +183,17 @@ private fun GlassNavTabItem(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Box {
+            Box(modifier = Modifier.offset(y = iconLift)) {
                 Icon(
-                    imageVector = icon,
+                    painter = painterResource(iconRes),
                     contentDescription = tab.label,
                     tint = contentColor,
                     modifier = Modifier
                         .size(21.dp)
-                        .scale(iconScale)
+                        .graphicsLayer {
+                            scaleX = iconScale
+                            scaleY = iconScale
+                        }
                 )
                 if (badgeCount > 0 && !isSelected) {
                     Box(

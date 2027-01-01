@@ -95,6 +95,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.res.painterResource
+import com.example.R
 import com.example.data.local.HiddenAlbumEntity
 import com.example.model.Album
 import com.example.model.AlbumListeningProgress
@@ -106,6 +108,7 @@ import com.example.ui.components.AmbientMeshBackground
 import com.example.ui.components.ArtistProfileSheet
 import com.example.ui.components.EqualizerDialog
 import com.example.ui.components.FloatingGlassNavBar
+import com.example.ui.components.GlassIconButton
 import com.example.ui.components.LiquidGlassToast
 import com.example.ui.components.ManageFoldersSheet
 import com.example.ui.components.ThemeCustomizationSheet
@@ -128,6 +131,7 @@ fun LibraryScreen(
     val themeStyle by viewModel.themeStyle.collectAsState()
     val isVinylMode by viewModel.isArtworkVinylMode.collectAsState()
     val showVisualizer by viewModel.showVisualizer.collectAsState()
+    val crossfadeSeconds by viewModel.crossfadeSeconds.collectAsState()
 
     val filteredAlbums by viewModel.filteredAlbums.collectAsState()
     val pinnedAlbums by viewModel.pinnedAlbums.collectAsState()
@@ -531,9 +535,11 @@ fun LibraryScreen(
                     currentStyle = themeStyle,
                     isVinylMode = isVinylMode,
                     showVisualizer = showVisualizer,
+                    crossfadeSeconds = crossfadeSeconds,
                     onSelectThemeStyle = { viewModel.setThemeStyle(it) },
                     onToggleVinylMode = { viewModel.toggleArtworkDisplayMode() },
                     onToggleVisualizer = { viewModel.toggleVisualizer() },
+                    onSelectCrossfadeSeconds = { viewModel.setCrossfadeSeconds(it) },
                     onDismiss = { showThemeSheet = false }
                 )
             }
@@ -617,11 +623,11 @@ private fun LibraryHeaderBar(
     val focusRequester = remember { FocusRequester() }
     var isSearchFocused by remember { mutableStateOf(false) }
 
-    val headerIcon = when (selectedTab) {
-        LibraryTab.HOME -> Icons.Default.Home
-        LibraryTab.ALBUMS -> Icons.Default.Album
-        LibraryTab.PLAYLISTS -> Icons.AutoMirrored.Filled.QueueMusic
-        LibraryTab.FAVORITES -> Icons.Default.Favorite
+    val headerIconRes = when (selectedTab) {
+        LibraryTab.HOME -> R.drawable.ic_glass_home_filled
+        LibraryTab.ALBUMS -> R.drawable.ic_glass_albums_filled
+        LibraryTab.PLAYLISTS -> R.drawable.ic_glass_playlists_filled
+        LibraryTab.FAVORITES -> R.drawable.ic_glass_heart_filled
     }
     val headerTitle = when (selectedTab) {
         LibraryTab.HOME -> "GlassPulse"
@@ -643,18 +649,22 @@ private fun LibraryHeaderBar(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(38.dp)
                         .clip(CircleShape)
-                        .background(accentColor.copy(alpha = 0.2f))
-                        .border(1.dp, accentColor.copy(alpha = 0.6f), CircleShape),
+                        .background(
+                            Brush.linearGradient(
+                                listOf(accentColor.copy(alpha = 0.28f), palette.secondary.copy(alpha = 0.22f))
+                            )
+                        )
+                        .border(1.dp, accentColor.copy(alpha = 0.65f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = headerIcon,
+                        painter = painterResource(headerIconRes),
                         contentDescription = null,
                         tint = accentColor,
                         modifier = Modifier.size(19.dp)
@@ -670,64 +680,67 @@ private fun LibraryHeaderBar(
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
-                // Appearance / Theme button (48dp touch target)
-                IconButton(
+                // Appearance & Crossfade button (48dp touch target + spring animation)
+                GlassIconButton(
                     onClick = onOpenThemeSheet,
+                    iconRes = R.drawable.ic_glass_palette,
+                    contentDescription = "Theme & Appearance",
+                    tint = accentColor,
+                    iconSize = 20.dp,
+                    visualSize = 38.dp,
+                    isActive = true,
+                    activeAccent = accentColor,
                     modifier = Modifier.testTag("library_theme_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Palette,
-                        contentDescription = "Theme & Appearance",
-                        tint = accentColor,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
+                )
 
                 // Folder Manager / Exclude Voice Notes button (48dp touch target)
-                IconButton(
+                GlassIconButton(
                     onClick = onOpenManageFolders,
+                    iconRes = R.drawable.ic_glass_folders,
+                    contentDescription = "Manage Folders",
+                    tint = if (hiddenFoldersCount > 0) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.88f),
+                    iconSize = 20.dp,
+                    visualSize = 38.dp,
+                    isActive = hiddenFoldersCount > 0,
+                    activeAccent = Color(0xFFFBBF24),
                     modifier = Modifier.testTag("library_folders_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.FolderOff,
-                        contentDescription = "Manage Folders",
-                        tint = if (hiddenFoldersCount > 0) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.85f),
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
+                )
 
                 // Equalizer button (48dp touch target)
-                IconButton(
+                GlassIconButton(
                     onClick = onOpenEqualizer,
+                    iconRes = R.drawable.ic_glass_eq,
+                    contentDescription = "Equalizer",
+                    tint = Color.White.copy(alpha = 0.88f),
+                    iconSize = 20.dp,
+                    visualSize = 38.dp,
                     modifier = Modifier.testTag("library_eq_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.GraphicEq,
-                        contentDescription = "Equalizer",
-                        tint = Color.White.copy(alpha = 0.85f),
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
+                )
 
                 // Rescan device button (48dp touch target)
-                IconButton(
-                    onClick = onScanDevice,
-                    modifier = Modifier.testTag("library_scan_btn")
-                ) {
-                    if (isScanning) {
+                if (isScanning) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("library_scan_btn"),
+                        contentAlignment = Alignment.Center
+                    ) {
                         CircularProgressIndicator(
                             color = accentColor,
                             strokeWidth = 2.dp,
                             modifier = Modifier.size(18.dp)
                         )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "Scan Device Audio",
-                            tint = Color.White.copy(alpha = 0.85f),
-                            modifier = Modifier.size(21.dp)
-                        )
                     }
+                } else {
+                    GlassIconButton(
+                        onClick = onScanDevice,
+                        iconRes = R.drawable.ic_glass_scan,
+                        contentDescription = "Scan Device Audio",
+                        tint = Color.White.copy(alpha = 0.88f),
+                        iconSize = 20.dp,
+                        visualSize = 38.dp,
+                        modifier = Modifier.testTag("library_scan_btn")
+                    )
                 }
             }
         }

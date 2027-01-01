@@ -1,7 +1,6 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -16,35 +15,22 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Album
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -55,20 +41,19 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
+import com.example.R
 import com.example.model.Album
 import com.example.model.AudioTrack
-import com.example.ui.theme.AccentOrange
+import com.example.ui.theme.LocalGlassPalette
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.bounceClickable
+import com.example.ui.theme.rememberDynamicArtworkColors
 
 @Composable
 fun AlbumMiniPlayer(
@@ -104,12 +89,12 @@ fun AlbumMiniPlayer(
         val latestOnSkipPrevious by rememberUpdatedState(onSkipPrevious)
 
         val artUri = track.albumArtUri?.ifBlank { null } ?: activeAlbum?.albumArtUri?.ifBlank { null }
-        val (primaryAccent, secondaryAccent) = com.example.ui.theme.rememberDynamicArtworkColors(
+        val (primaryAccent, secondaryAccent) = rememberDynamicArtworkColors(
             artUri = artUri,
             fallbackPrimary = activeAlbum?.primaryColor ?: track.ambientPrimaryColor,
             fallbackSecondary = activeAlbum?.secondaryColor ?: track.ambientSecondaryColor
         )
-        val palette = com.example.ui.theme.LocalGlassPalette.current
+        val palette = LocalGlassPalette.current
 
         val totalTracks = activeAlbum?.trackCount?.coerceAtLeast(1) ?: 1
         val displayTrackIndex = (activeTrackIndex + 1).coerceIn(1, totalTracks)
@@ -124,20 +109,19 @@ fun AlbumMiniPlayer(
             }
         }
 
-        var artLoadFailed by remember(artUri) { mutableStateOf(false) }
         var dragX by remember { mutableFloatStateOf(0f) }
-
-        val cardShape = RoundedCornerShape(22.dp)
+        val cardShape = RoundedCornerShape(24.dp)
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 600.dp)
                 .padding(horizontal = 12.dp, vertical = 6.dp)
+                .bounceClickable(targetScale = 0.985f, enableHaptics = false, onClick = onExpandNowPlaying)
                 .shadow(
-                    elevation = 20.dp,
+                    elevation = 22.dp,
                     shape = cardShape,
-                    ambientColor = primaryAccent.copy(alpha = 0.45f),
+                    ambientColor = primaryAccent.copy(alpha = 0.48f),
                     spotColor = Color.Black.copy(alpha = 0.85f)
                 )
                 .clip(cardShape)
@@ -145,9 +129,9 @@ fun AlbumMiniPlayer(
                 .background(
                     brush = Brush.horizontalGradient(
                         colors = listOf(
-                            primaryAccent.copy(alpha = 0.20f),
+                            primaryAccent.copy(alpha = 0.22f),
                             Color.Transparent,
-                            secondaryAccent.copy(alpha = 0.14f)
+                            secondaryAccent.copy(alpha = 0.16f)
                         )
                     )
                 )
@@ -155,8 +139,8 @@ fun AlbumMiniPlayer(
                     width = 1.dp,
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            primaryAccent.copy(alpha = 0.34f),
-                            Color.White.copy(alpha = 0.09f)
+                            primaryAccent.copy(alpha = 0.42f),
+                            Color.White.copy(alpha = 0.10f)
                         )
                     ),
                     shape = cardShape
@@ -175,68 +159,34 @@ fun AlbumMiniPlayer(
                         }
                     )
                 }
-                .clickable(onClick = onExpandNowPlaying)
                 .testTag("now_playing_bar")
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                        .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Album Art Thumbnail with guaranteed gradient fallback + live playing equalizer badge
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(RoundedCornerShape(13.dp))
-                            .background(
-                                brush = Brush.linearGradient(
-                                    colors = listOf(
-                                        primaryAccent.copy(alpha = 0.75f),
-                                        Color(0xFF141826),
-                                        secondaryAccent.copy(alpha = 0.70f)
-                                    )
-                                )
-                            )
-                            .border(
-                                width = 1.dp,
-                                color = Color.White.copy(alpha = 0.20f),
-                                shape = RoundedCornerShape(13.dp)
-                            ),
-                        contentAlignment = Alignment.Center
+                    // Reliable 3-tier Cover Art Thumbnail with live equalizer pill
+                    TrackCoverArt(
+                        track = track,
+                        size = 48.dp,
+                        cornerRadius = 14.dp,
+                        borderColor = primaryAccent.copy(alpha = 0.55f),
+                        contentDescription = "Now playing album cover"
                     ) {
-                        if (!artUri.isNullOrEmpty() && !artLoadFailed) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(LocalContext.current)
-                                    .data(artUri)
-                                    .crossfade(true)
-                                    .build(),
-                                contentDescription = "Now playing album cover",
-                                contentScale = ContentScale.Crop,
-                                onError = { artLoadFailed = true },
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.Album,
-                                contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.88f),
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-
                         if (isPlaying) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
                                     .padding(3.dp)
                                     .clip(RoundedCornerShape(5.dp))
-                                    .background(Color.Black.copy(alpha = 0.72f))
+                                    .background(Color.Black.copy(alpha = 0.74f))
                                     .padding(horizontal = 3.dp, vertical = 2.dp)
                             ) {
-                                MiniPlayingBars(accentColor = AccentOrange)
+                                MiniPlayingBars(accentColor = primaryAccent)
                             }
                         }
                     }
@@ -264,61 +214,43 @@ fun AlbumMiniPlayer(
                         )
                     }
 
-                    // Controls with accessible 48.dp touch targets
+                    // Spring-animated Transport Controls with Custom Icons (48dp touch targets)
                     Row(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(
+                        GlassIconButton(
                             onClick = onSkipPrevious,
+                            iconRes = R.drawable.ic_glass_skip_prev,
+                            contentDescription = "Previous track",
+                            tint = Color.White.copy(alpha = 0.92f),
+                            iconSize = 20.dp,
+                            visualSize = 36.dp,
                             modifier = Modifier.testTag("mini_prev_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.SkipPrevious,
-                                contentDescription = "Previous track",
-                                tint = Color.White.copy(alpha = 0.90f),
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
+                        )
 
-                        IconButton(
+                        GlassPlayPauseButton(
+                            isPlaying = isPlaying,
+                            primaryColor = primaryAccent,
+                            secondaryColor = secondaryAccent,
                             onClick = onTogglePlayPause,
+                            buttonSize = 40.dp,
+                            iconSize = 20.dp,
                             modifier = Modifier.testTag("mini_play_pause_btn")
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        brush = Brush.linearGradient(
-                                            listOf(AccentOrange, Color(0xFFEA580C))
-                                        )
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                    contentDescription = if (isPlaying) "Pause" else "Play",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                        }
+                        )
 
-                        IconButton(
+                        GlassIconButton(
                             onClick = onSkipNext,
+                            iconRes = R.drawable.ic_glass_skip_next,
+                            contentDescription = "Next track",
+                            tint = Color.White.copy(alpha = 0.92f),
+                            iconSize = 20.dp,
+                            visualSize = 36.dp,
                             modifier = Modifier.testTag("mini_next_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.SkipNext,
-                                contentDescription = "Next track",
-                                tint = Color.White.copy(alpha = 0.90f),
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
+                        )
                     }
                 }
 
-                // Crisp edge-to-edge bottom progress track (never collides with artwork/text)
+                // Dynamic Album-Colored Edge-to-Edge Progress Track
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -331,7 +263,7 @@ fun AlbumMiniPlayer(
                             .fillMaxWidth(fraction = progressFraction.coerceIn(0f, 1f))
                             .background(
                                 brush = Brush.horizontalGradient(
-                                    listOf(AccentOrange, primaryAccent, Color(0xFFA855F7))
+                                    listOf(primaryAccent, secondaryAccent)
                                 )
                             )
                     )
