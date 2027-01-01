@@ -70,13 +70,13 @@ data class PresetConfig(
 )
 
 val EQ_PRESETS = listOf(
-    PresetConfig("Audiophile Flat", listOf(0f, 0f, 0f, 0f, 0f), 0.1f, 0.1f),
-    PresetConfig("Bass Boost Max", listOf(6.5f, 4.0f, 0f, 1.5f, 2.0f), 0.8f, 0.3f),
-    PresetConfig("Vocal Clarity", listOf(-2f, 2.5f, 6.0f, 4.0f, 2.0f), 0.1f, 0.4f),
-    PresetConfig("Acoustic Warmth", listOf(3.5f, 2.0f, 0.5f, 3.0f, 4.5f), 0.3f, 0.5f),
-    PresetConfig("Electronic Pulse", listOf(6.0f, 3.5f, -1.0f, 3.5f, 5.5f), 0.7f, 0.6f),
-    PresetConfig("Rock & Live", listOf(4.5f, 2.0f, -1.5f, 3.0f, 5.0f), 0.5f, 0.4f),
-    PresetConfig("Classical Dynamic", listOf(3.0f, 1.5f, 0f, 2.5f, 4.0f), 0.2f, 0.7f)
+    PresetConfig("Audiophile Flat", listOf(0f, 0f, 0f, 0f, 0f), 0f, 0f),
+    PresetConfig("Bass Boost Max", listOf(5.0f, 3.0f, 0f, 1.0f, 1.5f), 0.65f, 0.25f),
+    PresetConfig("Vocal Clarity", listOf(-2f, 2.5f, 5.0f, 3.5f, 1.5f), 0f, 0.3f),
+    PresetConfig("Acoustic Warmth", listOf(3.0f, 2.0f, 0.5f, 2.5f, 3.5f), 0.25f, 0.4f),
+    PresetConfig("Electronic Pulse", listOf(5.0f, 3.0f, -1.0f, 3.0f, 4.5f), 0.55f, 0.45f),
+    PresetConfig("Rock & Live", listOf(4.0f, 2.0f, -1.5f, 2.5f, 4.0f), 0.4f, 0.35f),
+    PresetConfig("Classical Dynamic", listOf(2.5f, 1.5f, 0f, 2.0f, 3.5f), 0.15f, 0.5f)
 )
 
 val BAND_LABELS = listOf("60Hz", "230Hz", "910Hz", "3.6kHz", "14kHz")
@@ -383,44 +383,45 @@ fun EqualizerSheet(
                         }
                     }
 
-                    // Playback Speed
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .liquidGlass(shape = RoundedCornerShape(20.dp))
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Default.Speed, contentDescription = null, tint = LiquidCyan, modifier = Modifier.size(18.dp))
-                            Text("Playback Speed", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        }
+                }
+            }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            SPEEDS.forEach { speed ->
-                                val isSelected = (settings.playbackSpeed == speed)
-                                Box(
-                                    modifier = Modifier
-                                        .liquidGlassPill(isSelected = isSelected, activeColor = LiquidCyan)
-                                        .clickable {
-                                            onSettingsChanged(settings.copy(playbackSpeed = speed))
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                                ) {
-                                    Text(
-                                        text = "${speed}x",
-                                        color = if (isSelected) ObsidianSurfaceElevated else TextSecondary,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
+            // Playback Speed (always available even when DSP EQ is bypassed)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlass(shape = RoundedCornerShape(20.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.Speed, contentDescription = null, tint = LiquidCyan, modifier = Modifier.size(18.dp))
+                    Text("Playback Speed", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    SPEEDS.forEach { speed ->
+                        val isSelected = (settings.playbackSpeed == speed)
+                        Box(
+                            modifier = Modifier
+                                .liquidGlassPill(isSelected = isSelected, activeColor = LiquidCyan)
+                                .clickable {
+                                    onSettingsChanged(settings.copy(playbackSpeed = speed))
                                 }
-                            }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "${speed}x",
+                                color = if (isSelected) ObsidianSurfaceElevated else TextSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }

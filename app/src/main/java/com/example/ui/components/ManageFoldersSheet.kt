@@ -20,25 +20,28 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOff
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -47,14 +50,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AudioFolder
 import com.example.model.AudioTrack
-import com.example.ui.theme.BadgeOrangeBg
-import com.example.ui.theme.BadgeOrangeText
+import com.example.ui.screens.PlayerViewModel
 import com.example.ui.theme.GlassBorder
 import com.example.ui.theme.GlassBorderLight
 import com.example.ui.theme.GlassSurface
-import com.example.ui.theme.ImmersiveOrange
-import com.example.ui.theme.LiquidCyan
-import com.example.ui.theme.LiquidViolet
+import com.example.ui.theme.LocalGlassPalette
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -69,95 +69,191 @@ fun ManageFoldersSheet(
     rawAllTracks: List<AudioTrack>,
     hiddenTracks: List<Long>,
     onToggleHideFolder: (String, Boolean) -> Unit,
+    onExcludeVoiceNotes: () -> Unit = {},
     onUnhideAllFolders: () -> Unit,
     onUnhideTrack: (Long) -> Unit,
     onUnhideAllTracks: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val hiddenTrackObjects = rawAllTracks.filter { it.id in hiddenTracks }
+    val palette = LocalGlassPalette.current
+    val accentColor = palette.primary
+
+    val hiddenTrackObjects = remember(rawAllTracks, hiddenTracks) {
+        rawAllTracks.filter { it.id in hiddenTracks }
+    }
+    val activeVoiceNoteFolders = remember(folders, hiddenFolders) {
+        folders.filter { folder ->
+            !hiddenFolders.any { it.equals(folder.path, ignoreCase = true) } &&
+                    PlayerViewModel.isLikelyVoiceNoteFolder(folder.path)
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF090B13),
+        containerColor = palette.scaffoldBase,
         dragHandle = null,
-        modifier = Modifier.fillMaxSize().testTag("manage_folders_sheet")
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("manage_folders_sheet")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Header Bar
+            // Header Bar (48dp accessible touch targets)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(GlassSurface)
-                        .border(1.dp, GlassBorder, CircleShape)
-                        .clickable { onDismiss() }
-                        .testTag("close_manage_folders_btn"),
-                    contentAlignment = Alignment.Center
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("close_manage_folders_btn")
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.KeyboardArrowDown,
-                        contentDescription = "Close",
-                        tint = TextPrimary,
-                        modifier = Modifier.size(24.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(GlassSurface)
+                            .border(1.dp, GlassBorder, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = "Close folder manager",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                 }
 
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.weight(1f)
+                ) {
                     Text(
-                        text = "LIBRARY VISIBILITY",
+                        text = "FOLDER MANAGER",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        color = ImmersiveOrange,
+                        color = accentColor,
                         letterSpacing = 2.sp
                     )
                     Text(
-                        text = "Manage Folders & Blacklist",
-                        fontSize = 14.sp,
+                        text = "Exclude Voice Notes & Folders",
+                        fontSize = 14.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = TextPrimary
                     )
                 }
 
                 if (hiddenFolders.isNotEmpty() || hiddenTracks.isNotEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.White.copy(alpha = 0.08f))
-                            .clickable {
-                                onUnhideAllFolders()
-                                onUnhideAllTracks()
-                            }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    TextButton(
+                        onClick = {
+                            onUnhideAllFolders()
+                            onUnhideAllTracks()
+                        },
+                        modifier = Modifier.testTag("unhide_all_folders_btn")
                     ) {
-                        Text("Unhide All", color = ImmersiveOrange, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Restore All", color = accentColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 } else {
-                    Spacer(modifier = Modifier.size(40.dp))
+                    Spacer(modifier = Modifier.size(48.dp))
                 }
             }
 
-            // Description summary
-            Text(
-                text = "Toggle off any folders you wish to hide from your main library (Tracks, Albums, Artists). Hidden folders and songs remain safely on your device.",
-                color = TextSecondary,
-                fontSize = 12.sp,
-                lineHeight = 17.sp,
-                modifier = Modifier.padding(horizontal = 4.dp)
-            )
+            // Smart One-Tap Voice Notes & Recordings Cleanup Card
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlass(
+                        shape = RoundedCornerShape(20.dp),
+                        backgroundColor = palette.cardSurface,
+                        borderColor = Color(0x66F59E0B)
+                    )
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Color(0x28F59E0B), Color.Transparent)
+                        )
+                    )
+                    .padding(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0x33F59E0B)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.RecordVoiceOver,
+                            contentDescription = null,
+                            tint = Color(0xFFFBBF24),
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Exclude Voice Notes & Calls",
+                            color = TextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (activeVoiceNoteFolders.isNotEmpty()) {
+                                "${activeVoiceNoteFolders.size} voice/system folder${if (activeVoiceNoteFolders.size == 1) "" else "s"} detected (WhatsApp, Recordings, etc.)"
+                            } else {
+                                "Automatically hides WhatsApp Audio, Voice Recorder, Calls, Alarms & Ringtones"
+                            },
+                            color = TextSecondary,
+                            fontSize = 11.5.sp,
+                            lineHeight = 15.sp
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (activeVoiceNoteFolders.isNotEmpty()) Color(0xFFF59E0B)
+                                else Color.White.copy(alpha = 0.10f)
+                            )
+                            .clickable(onClick = onExcludeVoiceNotes)
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .testTag("exclude_voice_notes_btn")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CleaningServices,
+                                contentDescription = null,
+                                tint = if (activeVoiceNoteFolders.isNotEmpty()) Color.Black else TextSecondary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Clean",
+                                color = if (activeVoiceNoteFolders.isNotEmpty()) Color.Black else TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
 
             // Folders List
             LazyColumn(
@@ -168,12 +264,14 @@ fun ManageFoldersSheet(
             ) {
                 item {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp, bottom = 2.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "SCANNED DIRECTORIES (${folders.size})",
+                            text = "AUDIO FOLDERS (${folders.size})",
                             color = TextTertiary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
@@ -182,7 +280,7 @@ fun ManageFoldersSheet(
 
                         if (hiddenFolders.isNotEmpty()) {
                             Text(
-                                text = "${hiddenFolders.size} hidden",
+                                text = "${hiddenFolders.size} excluded",
                                 color = Color(0xFFF59E0B),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -191,82 +289,135 @@ fun ManageFoldersSheet(
                     }
                 }
 
-                items(folders, key = { it.path }) { folder ->
-                    val isHidden = folder.path in hiddenFolders
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .liquidGlass(
-                                shape = RoundedCornerShape(18.dp),
-                                backgroundColor = if (isHidden) Color(0x18FFFFFF) else Color(0x35191D2E),
-                                borderColor = if (isHidden) Color.White.copy(alpha = 0.08f) else GlassBorderLight
-                            )
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        // Folder Icon
+                if (folders.isEmpty()) {
+                    item {
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    if (isHidden) Color.White.copy(alpha = 0.05f)
-                                    else ImmersiveOrange.copy(alpha = 0.15f)
-                                ),
+                                .fillMaxWidth()
+                                .padding(vertical = 36.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = if (isHidden) Icons.Default.FolderOff else Icons.Default.Folder,
-                                contentDescription = null,
-                                tint = if (isHidden) TextTertiary else ImmersiveOrange,
-                                modifier = Modifier.size(20.dp)
+                            Text(
+                                text = "Scan your device or import a folder to manage audio directories here.",
+                                color = TextSecondary,
+                                fontSize = 13.sp
                             )
                         }
+                    }
+                } else {
+                    items(folders, key = { it.path }) { folder ->
+                        val isHidden = hiddenFolders.any { it.equals(folder.path, ignoreCase = true) }
+                        val isVoiceFolder = PlayerViewModel.isLikelyVoiceNoteFolder(folder.path)
 
-                        // Folder Name & Path
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = folder.name,
-                                color = if (isHidden) TextTertiary else TextPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${folder.trackCount} tracks • ${folder.path}",
-                                color = TextMuted,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .liquidGlass(
+                                    shape = RoundedCornerShape(18.dp),
+                                    backgroundColor = if (isHidden) Color(0x14FFFFFF) else palette.cardSurface,
+                                    borderColor = when {
+                                        isHidden -> Color.White.copy(alpha = 0.08f)
+                                        isVoiceFolder -> Color(0x55F59E0B)
+                                        else -> GlassBorderLight
+                                    }
+                                )
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        when {
+                                            isHidden -> Color.White.copy(alpha = 0.05f)
+                                            isVoiceFolder -> Color(0x28F59E0B)
+                                            else -> accentColor.copy(alpha = 0.16f)
+                                        }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = when {
+                                        isHidden -> Icons.Default.FolderOff
+                                        isVoiceFolder -> Icons.Default.RecordVoiceOver
+                                        else -> Icons.Default.Folder
+                                    },
+                                    contentDescription = null,
+                                    tint = when {
+                                        isHidden -> TextTertiary
+                                        isVoiceFolder -> Color(0xFFFBBF24)
+                                        else -> accentColor
+                                    },
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = folder.name,
+                                        color = if (isHidden) TextTertiary else TextPrimary,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (isVoiceFolder) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(5.dp))
+                                                .background(Color(0x28F59E0B))
+                                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                                        ) {
+                                            Text(
+                                                text = "VOICE",
+                                                color = Color(0xFFFBBF24),
+                                                fontSize = 8.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = "${folder.trackCount} tracks • ${folder.path}",
+                                    color = TextMuted,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Switch(
+                                checked = !isHidden,
+                                onCheckedChange = { isVisible ->
+                                    onToggleHideFolder(folder.path, !isVisible)
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = accentColor,
+                                    uncheckedThumbColor = TextSecondary,
+                                    uncheckedTrackColor = Color.White.copy(alpha = 0.12f)
+                                ),
+                                modifier = Modifier.testTag("switch_folder_${folder.name}")
                             )
                         }
-
-                        // Visibility Toggle Switch
-                        Switch(
-                            checked = !isHidden,
-                            onCheckedChange = { isVisible ->
-                                onToggleHideFolder(folder.path, !isVisible)
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.Black,
-                                checkedTrackColor = ImmersiveOrange,
-                                uncheckedThumbColor = TextSecondary,
-                                uncheckedTrackColor = Color.White.copy(alpha = 0.1f)
-                            ),
-                            modifier = Modifier.testTag("switch_folder_${folder.name}")
-                        )
                     }
                 }
 
                 // Hidden Individual Tracks Section
                 if (hiddenTrackObjects.isNotEmpty()) {
                     item {
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 2.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -278,7 +429,7 @@ fun ManageFoldersSheet(
                                 letterSpacing = 1.sp
                             )
                             TextButton(onClick = onUnhideAllTracks) {
-                                Text("Restore All", color = ImmersiveOrange, fontSize = 11.sp)
+                                Text("Restore All", color = accentColor, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -315,17 +466,12 @@ fun ManageFoldersSheet(
                                     text = track.artist,
                                     color = TextTertiary,
                                     fontSize = 11.sp,
-                                    maxLines = 1
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color.White.copy(alpha = 0.1f))
-                                    .clickable { onUnhideTrack(track.id) }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Text("Restore", color = ImmersiveOrange, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            TextButton(onClick = { onUnhideTrack(track.id) }) {
+                                Text("Restore", color = accentColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }

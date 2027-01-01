@@ -1,13 +1,18 @@
 package com.example.ui.screens
 
+import android.app.Activity
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,17 +42,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FolderOff
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
@@ -60,6 +70,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -87,22 +99,36 @@ import com.example.data.local.HiddenAlbumEntity
 import com.example.model.Album
 import com.example.model.AlbumListeningProgress
 import com.example.model.AlbumSortOption
+import com.example.model.LibraryTab
 import com.example.ui.components.AlbumCard
 import com.example.ui.components.AlbumMiniPlayer
+import com.example.ui.components.AmbientMeshBackground
 import com.example.ui.components.ArtistProfileSheet
 import com.example.ui.components.EqualizerDialog
+import com.example.ui.components.FloatingGlassNavBar
 import com.example.ui.components.LiquidGlassToast
+import com.example.ui.components.ManageFoldersSheet
+import com.example.ui.components.ThemeCustomizationSheet
 import com.example.ui.theme.AccentOrange
+import com.example.ui.theme.DynamicGlassPalette
+import com.example.ui.theme.ImmersivePurple
+import com.example.ui.theme.LocalGlassPalette
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.liquidGlass
+import com.example.ui.theme.rememberDynamicArtworkColors
 
 @Composable
 fun LibraryScreen(
     viewModel: PlayerViewModel,
     modifier: Modifier = Modifier
 ) {
+    val selectedTab by viewModel.selectedTab.collectAsState()
+    val themeStyle by viewModel.themeStyle.collectAsState()
+    val isVinylMode by viewModel.isArtworkVinylMode.collectAsState()
+    val showVisualizer by viewModel.showVisualizer.collectAsState()
+
     val filteredAlbums by viewModel.filteredAlbums.collectAsState()
     val pinnedAlbums by viewModel.pinnedAlbums.collectAsState()
     val activeAlbum by viewModel.activeAlbum.collectAsState()
@@ -123,12 +149,34 @@ fun LibraryScreen(
     val totalDurationFormatted by viewModel.totalLibraryDurationFormatted.collectAsState()
     val equalizerSettings by viewModel.equalizerSettings.collectAsState()
     val hiddenAlbums by viewModel.hiddenAlbums.collectAsState()
+    val allFolders by viewModel.allFolders.collectAsState()
+    val hiddenFolders by viewModel.hiddenFolders.collectAsState()
+    val rawAllTracks by viewModel.rawAllTracks.collectAsState()
+    val hiddenTracks by viewModel.hiddenTracks.collectAsState()
+    val favoriteTracks by viewModel.favoriteTracks.collectAsState()
     val albumProgressMap by viewModel.albumProgressMap.collectAsState()
 
     var showEqDialog by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var showHiddenAlbumsDialog by remember { mutableStateOf(false) }
     var showArtistsDialog by remember { mutableStateOf(false) }
+    var showManageFoldersSheet by remember { mutableStateOf(false) }
+    var showThemeSheet by remember { mutableStateOf(false) }
+
+    // Dynamic album-art theming across the entire Liquid Glass app shell
+    val activeArtUri = currentTrack?.albumArtUri?.ifBlank { null } ?: activeAlbum?.albumArtUri?.ifBlank { null }
+    val (dynamicPrimary, dynamicSecondary) = rememberDynamicArtworkColors(
+        artUri = activeArtUri,
+        fallbackPrimary = activeAlbum?.primaryColor ?: AccentOrange,
+        fallbackSecondary = activeAlbum?.secondaryColor ?: ImmersivePurple
+    )
+    val appPalette = remember(dynamicPrimary, dynamicSecondary, themeStyle) {
+        DynamicGlassPalette(
+            primary = dynamicPrimary,
+            secondary = dynamicSecondary,
+            themeStyle = themeStyle
+        )
+    }
 
     // Folder selection launcher
     val folderPickerLauncher = rememberLauncherForActivityResult(
@@ -146,284 +194,406 @@ fun LibraryScreen(
         }
     }
 
+    // Android 11+ Scoped Storage permanent file deletion confirmation launcher
+    val pendingDeleteRequest by viewModel.pendingDeleteRequest.collectAsState()
+    val deleteRequestLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        viewModel.onPendingDeleteResult(result.resultCode == Activity.RESULT_OK)
+    }
+
+    LaunchedEffect(pendingDeleteRequest) {
+        val request = pendingDeleteRequest ?: return@LaunchedEffect
+        try {
+            deleteRequestLauncher.launch(
+                IntentSenderRequest.Builder(request.intentSender).build()
+            )
+        } catch (e: Exception) {
+            e.printStackTrace()
+            viewModel.onPendingDeleteResult(false)
+        }
+    }
+
     val progressFraction = if (durationMs > 0) {
         (currentPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
 
     val isMiniPlayerVisible = currentTrack != null && selectedAlbumForDetail == null
+    val isNavBarVisible = selectedAlbumForDetail == null && selectedArtistForProfile == null
+    val bottomListPadding = when {
+        isMiniPlayerVisible && isNavBarVisible -> 178.dp
+        isNavBarVisible -> 98.dp
+        isMiniPlayerVisible -> 108.dp
+        else -> 28.dp
+    }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color(0xFF0A0C14))
-    ) {
-        // Deep ambient gradient
+    CompositionLocalProvider(LocalGlassPalette provides appPalette) {
         Box(
-            modifier = Modifier
+            modifier = modifier
                 .fillMaxSize()
-                .background(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFF131726),
-                            Color(0xFF090A10),
-                            Color(0xFF06070B)
-                        )
-                    )
-                )
-        )
-
-        // Main Album Grid Flow
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
+                .background(appPalette.scaffoldBase)
         ) {
-            // Header Bar & Search Capsule (with anchored Sort Dropdown)
-            LibraryHeaderBar(
-                searchQuery = searchQuery,
-                onSearchQueryChange = { viewModel.setSearchQuery(it) },
-                sortOption = sortOption,
-                showSortMenu = showSortMenu,
-                onShowSortMenuChange = { showSortMenu = it },
-                onSelectSortOption = { viewModel.setSortOption(it) },
-                hiddenAlbumsCount = hiddenAlbums.size,
-                onOpenHiddenAlbums = { showHiddenAlbumsDialog = true },
-                onScanDevice = { viewModel.scanDeviceAudio() },
-                onPickFolder = { folderPickerLauncher.launch(null) },
-                onPickFiles = { filePickerLauncher.launch(arrayOf("audio/*")) },
-                onOpenEqualizer = { showEqDialog = true },
-                isScanning = isScanning
+            // Live Dynamic Album-Art Ambient Mesh Canvas
+            AmbientMeshBackground(
+                currentTrack = currentTrack,
+                isPlaying = isPlaying,
+                primaryColorOverride = dynamicPrimary,
+                secondaryColorOverride = dynamicSecondary,
+                themeStyle = themeStyle,
+                modifier = Modifier.fillMaxSize()
             )
 
-            // Library Stats Banner
-            Row(
+            // Main Shell Column
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    .fillMaxSize()
+                    .statusBarsPadding()
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "$totalAlbumsCount ALBUMS • $totalTracksCount TRACKS",
-                        color = TextMuted,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.1.sp
-                    )
-
-                    if (allArtists.isNotEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color(0x2238BDF8))
-                                .border(1.dp, Color(0x5538BDF8), RoundedCornerShape(8.dp))
-                                .clickable { showArtistsDialog = true }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                                .testTag("library_artists_btn")
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Person,
-                                    contentDescription = "Browse artists",
-                                    tint = Color(0xFF38BDF8),
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Text(
-                                    text = "${allArtists.size} ARTISTS",
-                                    color = Color(0xFF38BDF8),
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Text(
-                    text = totalDurationFormatted,
-                    color = TextSecondary,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-
-            // Albums Grid / Pinned Section / Empty View
-            if (filteredAlbums.isEmpty() && !isScanning) {
-                EmptyLibraryState(
-                    isSearchActive = searchQuery.isNotBlank(),
+                // Top App Header Bar (adapts to selected tab)
+                LibraryHeaderBar(
+                    selectedTab = selectedTab,
                     searchQuery = searchQuery,
-                    onClearSearch = { viewModel.setSearchQuery("") },
+                    onSearchQueryChange = { viewModel.setSearchQuery(it) },
+                    sortOption = sortOption,
+                    showSortMenu = showSortMenu,
+                    onShowSortMenuChange = { showSortMenu = it },
+                    onSelectSortOption = { viewModel.setSortOption(it) },
+                    hiddenAlbumsCount = hiddenAlbums.size,
+                    hiddenFoldersCount = hiddenFolders.size,
+                    onOpenHiddenAlbums = { showHiddenAlbumsDialog = true },
+                    onOpenManageFolders = { showManageFoldersSheet = true },
+                    onOpenThemeSheet = { showThemeSheet = true },
                     onScanDevice = { viewModel.scanDeviceAudio() },
                     onPickFolder = { folderPickerLauncher.launch(null) },
-                    onPickFiles = { filePickerLauncher.launch(arrayOf("audio/*")) }
+                    onPickFiles = { filePickerLauncher.launch(arrayOf("audio/*")) },
+                    onOpenEqualizer = { showEqDialog = true },
+                    isScanning = isScanning
                 )
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    contentPadding = PaddingValues(
-                        start = 12.dp,
-                        end = 12.dp,
-                        top = 8.dp,
-                        bottom = if (currentTrack != null) 108.dp else 28.dp
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+
+                // Smooth Animated Tab Content (Home • Albums • Playlists • Favorites)
+                AnimatedContent(
+                    targetState = selectedTab,
+                    transitionSpec = {
+                        fadeIn(tween(220)) togetherWith fadeOut(tween(160))
+                    },
+                    label = "libraryTabTransition",
                     modifier = Modifier
-                        .fillMaxSize()
-                        .navigationBarsPadding()
-                ) {
-                    // Pinned Albums Carousel if any exist and search query is blank
-                    if (pinnedAlbums.isNotEmpty() && searchQuery.isBlank()) {
-                        item(span = { GridItemSpan(2) }) {
-                            PinnedAlbumsSection(
-                                pinnedAlbums = pinnedAlbums,
-                                activeAlbumId = activeAlbum?.id,
-                                isPlaying = isPlaying,
-                                albumProgressMap = albumProgressMap,
-                                onAlbumClick = { viewModel.selectAlbumForDetail(it) },
-                                onPlayAlbum = { viewModel.playAlbum(it, 0) },
-                                onResumeAlbum = { viewModel.resumeAlbum(it) },
-                                onRestartAlbum = { viewModel.restartAlbum(it) },
-                                onClearProgress = { viewModel.clearAlbumProgress(it.id) },
-                                onTogglePin = { viewModel.togglePinAlbum(it.id) },
-                                onHideAlbum = { viewModel.hideAlbum(it) },
-                                onViewArtistProfile = { viewModel.selectArtistForProfile(it) },
-                                onDeleteAlbum = { viewModel.deleteAlbum(it) }
+                        .fillMaxWidth()
+                        .weight(1f)
+                ) { tab ->
+                    when (tab) {
+                        LibraryTab.HOME -> {
+                            HomeTabContent(
+                                viewModel = viewModel,
+                                bottomContentPadding = bottomListPadding,
+                                onOpenThemeSheet = { showThemeSheet = true },
+                                onOpenFoldersSheet = { showManageFoldersSheet = true },
+                                onScanDevice = { viewModel.scanDeviceAudio() },
+                                onPickFolder = { folderPickerLauncher.launch(null) },
+                                onPickFiles = { filePickerLauncher.launch(arrayOf("audio/*")) },
+                                modifier = Modifier.navigationBarsPadding()
+                            )
+                        }
+
+                        LibraryTab.ALBUMS -> {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                // Library Stats Banner
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "$totalAlbumsCount ALBUMS • $totalTracksCount TRACKS",
+                                            color = TextMuted,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 1.1.sp
+                                        )
+
+                                        if (allArtists.isNotEmpty()) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(Color(0x2238BDF8))
+                                                    .border(1.dp, Color(0x5538BDF8), RoundedCornerShape(8.dp))
+                                                    .clickable { showArtistsDialog = true }
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                                    .testTag("library_artists_btn")
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Person,
+                                                        contentDescription = "Browse artists",
+                                                        tint = Color(0xFF38BDF8),
+                                                        modifier = Modifier.size(12.dp)
+                                                    )
+                                                    Text(
+                                                        text = "${allArtists.size} ARTISTS",
+                                                        color = Color(0xFF38BDF8),
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Text(
+                                        text = totalDurationFormatted,
+                                        color = TextSecondary,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+
+                                // Albums Grid / Pinned Section / Empty View
+                                if (filteredAlbums.isEmpty() && !isScanning) {
+                                    EmptyLibraryState(
+                                        isSearchActive = searchQuery.isNotBlank(),
+                                        searchQuery = searchQuery,
+                                        onClearSearch = { viewModel.setSearchQuery("") },
+                                        onScanDevice = { viewModel.scanDeviceAudio() },
+                                        onPickFolder = { folderPickerLauncher.launch(null) },
+                                        onPickFiles = { filePickerLauncher.launch(arrayOf("audio/*")) }
+                                    )
+                                } else {
+                                    LazyVerticalGrid(
+                                        columns = GridCells.Fixed(2),
+                                        contentPadding = PaddingValues(
+                                            start = 12.dp,
+                                            end = 12.dp,
+                                            top = 6.dp,
+                                            bottom = bottomListPadding
+                                        ),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .navigationBarsPadding()
+                                    ) {
+                                        if (pinnedAlbums.isNotEmpty() && searchQuery.isBlank()) {
+                                            item(span = { GridItemSpan(2) }) {
+                                                PinnedAlbumsSection(
+                                                    pinnedAlbums = pinnedAlbums,
+                                                    activeAlbumId = activeAlbum?.id,
+                                                    isPlaying = isPlaying,
+                                                    albumProgressMap = albumProgressMap,
+                                                    onAlbumClick = { viewModel.selectAlbumForDetail(it) },
+                                                    onPlayAlbum = { viewModel.playAlbum(it, 0) },
+                                                    onResumeAlbum = { viewModel.resumeAlbum(it) },
+                                                    onRestartAlbum = { viewModel.restartAlbum(it) },
+                                                    onClearProgress = { viewModel.clearAlbumProgress(it.id) },
+                                                    onTogglePin = { viewModel.togglePinAlbum(it.id) },
+                                                    onHideAlbum = { viewModel.hideAlbum(it) },
+                                                    onViewArtistProfile = { viewModel.selectArtistForProfile(it) },
+                                                    onDeleteAlbum = { viewModel.deleteAlbum(it) }
+                                                )
+                                            }
+                                        }
+
+                                        items(
+                                            items = filteredAlbums,
+                                            key = { it.id }
+                                        ) { album ->
+                                            AlbumCard(
+                                                album = album,
+                                                isCurrentlyPlaying = activeAlbum?.id == album.id && isPlaying,
+                                                albumProgress = albumProgressMap[album.id],
+                                                onAlbumClick = { viewModel.selectAlbumForDetail(album) },
+                                                onPlayAlbum = { viewModel.playAlbum(album, 0) },
+                                                onResumeAlbum = { viewModel.resumeAlbum(album) },
+                                                onRestartAlbum = { viewModel.restartAlbum(album) },
+                                                onClearProgress = { viewModel.clearAlbumProgress(album.id) },
+                                                onTogglePin = { viewModel.togglePinAlbum(album.id) },
+                                                onHideAlbum = { viewModel.hideAlbum(album) },
+                                                onViewArtistProfile = { viewModel.selectArtistForProfile(it) },
+                                                onDeleteAlbum = { viewModel.deleteAlbum(album) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        LibraryTab.PLAYLISTS -> {
+                            PlaylistsTabContent(
+                                viewModel = viewModel,
+                                bottomContentPadding = bottomListPadding,
+                                modifier = Modifier.navigationBarsPadding()
+                            )
+                        }
+
+                        LibraryTab.FAVORITES -> {
+                            FavoritesTabContent(
+                                viewModel = viewModel,
+                                bottomContentPadding = bottomListPadding,
+                                modifier = Modifier.navigationBarsPadding()
                             )
                         }
                     }
-
-                    // Main Album Grid
-                    items(
-                        items = filteredAlbums,
-                        key = { it.id }
-                    ) { album ->
-                        AlbumCard(
-                            album = album,
-                            isCurrentlyPlaying = activeAlbum?.id == album.id && isPlaying,
-                            albumProgress = albumProgressMap[album.id],
-                            onAlbumClick = { viewModel.selectAlbumForDetail(album) },
-                            onPlayAlbum = { viewModel.playAlbum(album, 0) },
-                            onResumeAlbum = { viewModel.resumeAlbum(album) },
-                            onRestartAlbum = { viewModel.restartAlbum(album) },
-                            onClearProgress = { viewModel.clearAlbumProgress(album.id) },
-                            onTogglePin = { viewModel.togglePinAlbum(album.id) },
-                            onHideAlbum = { viewModel.hideAlbum(album) },
-                            onViewArtistProfile = { viewModel.selectArtistForProfile(it) },
-                            onDeleteAlbum = { viewModel.deleteAlbum(album) }
-                        )
-                    }
                 }
             }
-        }
 
-        // Dedicated Artist Profile Sheet (Full Discography Experience)
-        // Placed beneath AlbumMiniPlayer so the Now Playing Bar remains accessible while browsing an artist
-        AnimatedVisibility(
-            visible = selectedArtistForProfile != null,
-            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
-        ) {
-            selectedArtistForProfile?.let { artistName ->
-                ArtistProfileSheet(
-                    artistName = artistName,
-                    viewModel = viewModel,
-                    onBackClick = { viewModel.selectArtistForProfile(null) }
+            // Dedicated Artist Profile Sheet (Full Discography Experience)
+            AnimatedVisibility(
+                visible = selectedArtistForProfile != null,
+                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+            ) {
+                selectedArtistForProfile?.let { artistName ->
+                    ArtistProfileSheet(
+                        artistName = artistName,
+                        viewModel = viewModel,
+                        onBackClick = { viewModel.selectArtistForProfile(null) }
+                    )
+                }
+            }
+
+            // Unified Floating Bottom Dock: Now Playing Bar + Liquid Glass Bottom Navigation
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                AlbumMiniPlayer(
+                    activeAlbum = activeAlbum,
+                    currentTrack = if (selectedAlbumForDetail == null) currentTrack else null,
+                    activeTrackIndex = activeTrackIndex,
+                    isPlaying = isPlaying,
+                    progressFraction = progressFraction,
+                    onExpandNowPlaying = { viewModel.openActiveAlbumNowPlaying() },
+                    onTogglePlayPause = { viewModel.togglePlayPause() },
+                    onSkipPrevious = { viewModel.skipToPreviousTrack() },
+                    onSkipNext = { viewModel.skipToNextTrack() }
+                )
+
+                AnimatedVisibility(
+                    visible = isNavBarVisible,
+                    enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                    exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+                ) {
+                    FloatingGlassNavBar(
+                        selectedTab = selectedTab,
+                        onSelectTab = { viewModel.selectTab(it) },
+                        favoritesCount = favoriteTracks.size
+                    )
+                }
+            }
+
+            // Dedicated Album Detail & Now Playing Sheet (Full Experience)
+            AnimatedVisibility(
+                visible = selectedAlbumForDetail != null,
+                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+            ) {
+                selectedAlbumForDetail?.let { album ->
+                    AlbumDetailNowPlayingSheet(
+                        album = album,
+                        viewModel = viewModel,
+                        onBackClick = { viewModel.selectAlbumForDetail(null) }
+                    )
+                }
+            }
+
+            // Toast HUD Notification (floats cleanly above Now Playing bar & Bottom Nav)
+            LiquidGlassToast(
+                toast = currentToast,
+                onDismiss = { viewModel.dismissToast() },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(
+                        bottom = when {
+                            isMiniPlayerVisible && isNavBarVisible -> 158.dp
+                            isMiniPlayerVisible -> 88.dp
+                            isNavBarVisible -> 76.dp
+                            else -> 12.dp
+                        }
+                    )
+            )
+
+            // Appearance & Liquid Glass Theme Sheet
+            if (showThemeSheet) {
+                ThemeCustomizationSheet(
+                    currentStyle = themeStyle,
+                    isVinylMode = isVinylMode,
+                    showVisualizer = showVisualizer,
+                    onSelectThemeStyle = { viewModel.setThemeStyle(it) },
+                    onToggleVinylMode = { viewModel.toggleArtworkDisplayMode() },
+                    onToggleVisualizer = { viewModel.toggleVisualizer() },
+                    onDismiss = { showThemeSheet = false }
                 )
             }
-        }
 
-        // Floating Now Playing Bar (visible on both Library & Artist Profile screens)
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding(),
-            contentAlignment = Alignment.BottomCenter
-        ) {
-            AlbumMiniPlayer(
-                activeAlbum = activeAlbum,
-                currentTrack = if (selectedAlbumForDetail == null) currentTrack else null,
-                activeTrackIndex = activeTrackIndex,
-                isPlaying = isPlaying,
-                progressFraction = progressFraction,
-                onExpandNowPlaying = { viewModel.openActiveAlbumNowPlaying() },
-                onTogglePlayPause = { viewModel.togglePlayPause() },
-                onSkipPrevious = { viewModel.skipToPreviousTrack() },
-                onSkipNext = { viewModel.skipToNextTrack() }
-            )
-        }
-
-        // Dedicated Album Detail & Now Playing Sheet (Full Experience)
-        AnimatedVisibility(
-            visible = selectedAlbumForDetail != null,
-            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
-        ) {
-            selectedAlbumForDetail?.let { album ->
-                AlbumDetailNowPlayingSheet(
-                    album = album,
-                    viewModel = viewModel,
-                    onBackClick = { viewModel.selectAlbumForDetail(null) }
+            // Folder Manager & Voice Notes Exclusion Sheet
+            if (showManageFoldersSheet) {
+                ManageFoldersSheet(
+                    folders = allFolders,
+                    hiddenFolders = hiddenFolders,
+                    rawAllTracks = rawAllTracks,
+                    hiddenTracks = hiddenTracks,
+                    onToggleHideFolder = { path, hide -> viewModel.toggleHideFolder(path, hide) },
+                    onExcludeVoiceNotes = { viewModel.excludeVoiceNoteFolders() },
+                    onUnhideAllFolders = { viewModel.unhideAllFolders() },
+                    onUnhideTrack = { viewModel.unhideTrack(it) },
+                    onUnhideAllTracks = { viewModel.unhideAllTracks() },
+                    onDismiss = { showManageFoldersSheet = false }
                 )
             }
-        }
 
-        // Toast HUD Notification (floats cleanly above the Now Playing bar)
-        LiquidGlassToast(
-            toast = currentToast,
-            onDismiss = { viewModel.dismissToast() },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = if (isMiniPlayerVisible) 88.dp else 8.dp)
-        )
+            // Equalizer Dialog
+            if (showEqDialog) {
+                EqualizerDialog(
+                    settings = equalizerSettings,
+                    onSettingsChanged = { viewModel.updateEqualizerSettings(it) },
+                    onDismiss = { showEqDialog = false }
+                )
+            }
 
-        // Equalizer Dialog
-        if (showEqDialog) {
-            EqualizerDialog(
-                settings = equalizerSettings,
-                onSettingsChanged = { viewModel.updateEqualizerSettings(it) },
-                onDismiss = { showEqDialog = false }
-            )
-        }
+            // Hidden Albums Dialog
+            if (showHiddenAlbumsDialog) {
+                HiddenAlbumsDialog(
+                    hiddenAlbums = hiddenAlbums,
+                    onUnhideAlbum = { viewModel.unhideAlbum(it) },
+                    onUnhideAll = {
+                        viewModel.unhideAllAlbums()
+                        showHiddenAlbumsDialog = false
+                    },
+                    onDismiss = { showHiddenAlbumsDialog = false }
+                )
+            }
 
-        // Hidden Albums Dialog
-        if (showHiddenAlbumsDialog) {
-            HiddenAlbumsDialog(
-                hiddenAlbums = hiddenAlbums,
-                onUnhideAlbum = { viewModel.unhideAlbum(it) },
-                onUnhideAll = {
-                    viewModel.unhideAllAlbums()
-                    showHiddenAlbumsDialog = false
-                },
-                onDismiss = { showHiddenAlbumsDialog = false }
-            )
-        }
-
-        // All Artists Browser Dialog
-        if (showArtistsDialog) {
-            ArtistsListDialog(
-                artists = allArtists,
-                onSelectArtist = { artistName ->
-                    showArtistsDialog = false
-                    viewModel.selectArtistForProfile(artistName)
-                },
-                onDismiss = { showArtistsDialog = false }
-            )
+            // All Artists Browser Dialog
+            if (showArtistsDialog) {
+                ArtistsListDialog(
+                    artists = allArtists,
+                    onSelectArtist = { artistName ->
+                        showArtistsDialog = false
+                        viewModel.selectArtistForProfile(artistName)
+                    },
+                    onDismiss = { showArtistsDialog = false }
+                )
+            }
         }
     }
 }
 
 @Composable
 private fun LibraryHeaderBar(
+    selectedTab: LibraryTab,
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
     sortOption: AlbumSortOption,
@@ -431,16 +601,34 @@ private fun LibraryHeaderBar(
     onShowSortMenuChange: (Boolean) -> Unit,
     onSelectSortOption: (AlbumSortOption) -> Unit,
     hiddenAlbumsCount: Int,
+    hiddenFoldersCount: Int,
     onOpenHiddenAlbums: () -> Unit,
+    onOpenManageFolders: () -> Unit,
+    onOpenThemeSheet: () -> Unit,
     onScanDevice: () -> Unit,
     onPickFolder: () -> Unit,
     onPickFiles: () -> Unit,
     onOpenEqualizer: () -> Unit,
     isScanning: Boolean
 ) {
+    val palette = LocalGlassPalette.current
+    val accentColor = palette.primary
     val focusManager = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
     var isSearchFocused by remember { mutableStateOf(false) }
+
+    val headerIcon = when (selectedTab) {
+        LibraryTab.HOME -> Icons.Default.Home
+        LibraryTab.ALBUMS -> Icons.Default.Album
+        LibraryTab.PLAYLISTS -> Icons.AutoMirrored.Filled.QueueMusic
+        LibraryTab.FAVORITES -> Icons.Default.Favorite
+    }
+    val headerTitle = when (selectedTab) {
+        LibraryTab.HOME -> "GlassPulse"
+        LibraryTab.ALBUMS -> "Albums"
+        LibraryTab.PLAYLISTS -> "Playlists"
+        LibraryTab.FAVORITES -> "Favorites"
+    }
 
     Column(
         modifier = Modifier
@@ -461,29 +649,53 @@ private fun LibraryHeaderBar(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .background(AccentOrange.copy(alpha = 0.2f))
-                        .border(1.dp, AccentOrange.copy(alpha = 0.6f), CircleShape),
+                        .background(accentColor.copy(alpha = 0.2f))
+                        .border(1.dp, accentColor.copy(alpha = 0.6f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Album,
+                        imageVector = headerIcon,
                         contentDescription = null,
-                        tint = AccentOrange,
-                        modifier = Modifier.size(20.dp)
+                        tint = accentColor,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
                 Text(
-                    text = "Albums",
+                    text = headerTitle,
                     color = TextPrimary,
-                    fontSize = 24.sp,
+                    fontSize = 23.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = (-0.5).sp
                 )
             }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // Appearance / Theme button (48dp touch target)
+                IconButton(
+                    onClick = onOpenThemeSheet,
+                    modifier = Modifier.testTag("library_theme_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Palette,
+                        contentDescription = "Theme & Appearance",
+                        tint = accentColor,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+
+                // Folder Manager / Exclude Voice Notes button (48dp touch target)
+                IconButton(
+                    onClick = onOpenManageFolders,
+                    modifier = Modifier.testTag("library_folders_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FolderOff,
+                        contentDescription = "Manage Folders",
+                        tint = if (hiddenFoldersCount > 0) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+
                 // Equalizer button (48dp touch target)
                 IconButton(
                     onClick = onOpenEqualizer,
@@ -492,20 +704,7 @@ private fun LibraryHeaderBar(
                     Icon(
                         imageVector = Icons.Default.GraphicEq,
                         contentDescription = "Equalizer",
-                        tint = Color.White.copy(alpha = 0.88f),
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-
-                // Import Folder button (48dp touch target)
-                IconButton(
-                    onClick = onPickFolder,
-                    modifier = Modifier.testTag("library_folder_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.CreateNewFolder,
-                        contentDescription = "Import Music Folder",
-                        tint = Color.White.copy(alpha = 0.88f),
+                        tint = Color.White.copy(alpha = 0.85f),
                         modifier = Modifier.size(21.dp)
                     )
                 }
@@ -517,7 +716,7 @@ private fun LibraryHeaderBar(
                 ) {
                     if (isScanning) {
                         CircularProgressIndicator(
-                            color = AccentOrange,
+                            color = accentColor,
                             strokeWidth = 2.dp,
                             modifier = Modifier.size(18.dp)
                         )
@@ -525,7 +724,7 @@ private fun LibraryHeaderBar(
                         Icon(
                             imageVector = Icons.Default.Refresh,
                             contentDescription = "Scan Device Audio",
-                            tint = Color.White.copy(alpha = 0.88f),
+                            tint = Color.White.copy(alpha = 0.85f),
                             modifier = Modifier.size(21.dp)
                         )
                     }
@@ -533,208 +732,222 @@ private fun LibraryHeaderBar(
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
+        // Search Capsule & Sort Filter Row (visible on Albums tab)
+        if (selectedTab == LibraryTab.ALBUMS) {
+            Spacer(modifier = Modifier.height(6.dp))
 
-        // Glossy Search Capsule & Anchored Sort Filter Row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            // Full Width Search Capsule
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp)
-                    .liquidGlass(
-                        shape = RoundedCornerShape(22.dp),
-                        backgroundColor = Color(0x331C1F30),
-                        borderColor = if (isSearchFocused) AccentOrange.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.15f),
-                        borderWidth = 1.dp
-                    )
-                    .padding(start = 12.dp, end = 4.dp),
-                contentAlignment = Alignment.CenterStart
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                // Full Width Search Capsule
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .liquidGlass(
+                            shape = RoundedCornerShape(22.dp),
+                            backgroundColor = palette.cardSurface,
+                            borderColor = if (isSearchFocused) accentColor.copy(alpha = 0.7f) else palette.glassBorder,
+                            borderWidth = 1.dp
+                        )
+                        .padding(start = 12.dp, end = 4.dp),
+                    contentAlignment = Alignment.CenterStart
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = "Search",
-                        tint = if (isSearchFocused) AccentOrange else TextMuted,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = "Search",
+                            tint = if (isSearchFocused) accentColor else TextMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
 
-                    Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
 
-                    BasicTextField(
-                        value = searchQuery,
-                        onValueChange = onSearchQueryChange,
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            color = TextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium
-                        ),
-                        cursorBrush = SolidColor(AccentOrange),
-                        modifier = Modifier
-                            .weight(1f)
-                            .focusRequester(focusRequester)
-                            .onFocusChanged { isSearchFocused = it.isFocused }
-                            .testTag("library_search_input"),
-                        decorationBox = { innerTextField ->
-                            if (searchQuery.isEmpty()) {
-                                Text(
-                                    text = "Search albums, artists, years...",
-                                    color = TextMuted,
-                                    fontSize = 13.5.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                        BasicTextField(
+                            value = searchQuery,
+                            onValueChange = onSearchQueryChange,
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                color = TextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            cursorBrush = SolidColor(accentColor),
+                            modifier = Modifier
+                                .weight(1f)
+                                .focusRequester(focusRequester)
+                                .onFocusChanged { isSearchFocused = it.isFocused }
+                                .testTag("library_search_input"),
+                            decorationBox = { innerTextField ->
+                                if (searchQuery.isEmpty()) {
+                                    Text(
+                                        text = "Search albums, artists, years...",
+                                        color = TextMuted,
+                                        fontSize = 13.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        )
+
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { onSearchQueryChange("") },
+                                modifier = Modifier.testTag("clear_search_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Clear search",
+                                    tint = TextMuted,
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
-                            innerTextField()
-                        }
-                    )
-
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(
-                            onClick = { onSearchQueryChange("") },
-                            modifier = Modifier.testTag("clear_search_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Clear search",
-                                tint = TextMuted,
-                                modifier = Modifier.size(16.dp)
-                            )
                         }
                     }
                 }
-            }
 
-            // Sort Selector Capsule with directly anchored DropdownMenu
-            Box {
-                Row(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .height(44.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .liquidGlass(
-                            shape = RoundedCornerShape(22.dp),
-                            backgroundColor = Color(0x331C1F30),
-                            borderColor = Color.White.copy(alpha = 0.15f)
+                // Sort & Import Capsule with directly anchored DropdownMenu
+                Box {
+                    Row(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .height(44.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .liquidGlass(
+                                shape = RoundedCornerShape(22.dp),
+                                backgroundColor = palette.cardSurface,
+                                borderColor = palette.glassBorder
+                            )
+                            .clickable { onShowSortMenuChange(true) }
+                            .padding(horizontal = 12.dp)
+                            .testTag("library_sort_btn"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Sort,
+                            contentDescription = "Sort and library options",
+                            tint = accentColor,
+                            modifier = Modifier.size(16.dp)
                         )
-                        .clickable { onShowSortMenuChange(true) }
-                        .padding(horizontal = 12.dp)
-                        .testTag("library_sort_btn"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Sort,
-                        contentDescription = "Sort and library options",
-                        tint = AccentOrange,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = sortOption.displayName,
-                        color = TextPrimary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
-                    )
-                }
+                        Text(
+                            text = sortOption.displayName,
+                            color = TextPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
 
-                DropdownMenu(
-                    expanded = showSortMenu,
-                    onDismissRequest = { onShowSortMenuChange(false) },
-                    modifier = Modifier.liquidGlass(
-                        shape = RoundedCornerShape(16.dp),
-                        backgroundColor = Color(0xFF171A29),
-                        borderColor = Color.White.copy(alpha = 0.2f)
-                    )
-                ) {
-                    AlbumSortOption.entries.forEach { option ->
+                    DropdownMenu(
+                        expanded = showSortMenu,
+                        onDismissRequest = { onShowSortMenuChange(false) },
+                        modifier = Modifier.liquidGlass(
+                            shape = RoundedCornerShape(16.dp),
+                            backgroundColor = Color(0xFF171A29),
+                            borderColor = Color.White.copy(alpha = 0.2f)
+                        )
+                    ) {
+                        AlbumSortOption.entries.forEach { option ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = option.displayName,
+                                        color = if (option == sortOption) accentColor else TextPrimary,
+                                        fontWeight = if (option == sortOption) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
+                                onClick = {
+                                    onShowSortMenuChange(false)
+                                    onSelectSortOption(option)
+                                }
+                            )
+                        }
+
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
+
                         DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = option.displayName,
-                                    color = if (option == sortOption) AccentOrange else TextPrimary,
-                                    fontWeight = if (option == sortOption) FontWeight.Bold else FontWeight.Normal
-                                )
+                            text = { Text("Import Music Folder", color = TextPrimary, fontWeight = FontWeight.Medium) },
+                            leadingIcon = {
+                                Icon(Icons.Default.CreateNewFolder, contentDescription = null, tint = accentColor, modifier = Modifier.size(18.dp))
                             },
                             onClick = {
                                 onShowSortMenuChange(false)
-                                onSelectSortOption(option)
+                                onPickFolder()
                             }
                         )
-                    }
 
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
+                        DropdownMenuItem(
+                            text = { Text("Import Audio Files", color = TextPrimary, fontWeight = FontWeight.Medium) },
+                            leadingIcon = {
+                                Icon(Icons.Default.AudioFile, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(18.dp))
+                            },
+                            onClick = {
+                                onShowSortMenuChange(false)
+                                onPickFiles()
+                            }
+                        )
 
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = "Import Audio Files",
-                                color = TextPrimary,
-                                fontWeight = FontWeight.Medium
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.AudioFile,
-                                contentDescription = null,
-                                tint = AccentOrange,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        },
-                        onClick = {
-                            onShowSortMenuChange(false)
-                            onPickFiles()
-                        }
-                    )
-
-                    if (hiddenAlbumsCount > 0) {
                         DropdownMenuItem(
                             text = {
                                 Text(
-                                    text = "Hidden Albums ($hiddenAlbumsCount)",
-                                    color = Color(0xFFA78BFA),
+                                    text = if (hiddenFoldersCount > 0) "Folder Manager ($hiddenFoldersCount hidden)" else "Folder Manager",
+                                    color = Color(0xFFFBBF24),
                                     fontWeight = FontWeight.SemiBold
                                 )
                             },
                             leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Default.VisibilityOff,
-                                    contentDescription = null,
-                                    tint = Color(0xFFA78BFA),
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Icon(Icons.Default.FolderOff, contentDescription = null, tint = Color(0xFFFBBF24), modifier = Modifier.size(18.dp))
                             },
                             onClick = {
                                 onShowSortMenuChange(false)
-                                onOpenHiddenAlbums()
+                                onOpenManageFolders()
                             }
                         )
+
+                        if (hiddenAlbumsCount > 0) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Hidden Albums ($hiddenAlbumsCount)",
+                                        color = Color(0xFFA78BFA),
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Default.VisibilityOff, contentDescription = null, tint = Color(0xFFA78BFA), modifier = Modifier.size(18.dp))
+                                },
+                                onClick = {
+                                    onShowSortMenuChange(false)
+                                    onOpenHiddenAlbums()
+                                }
+                            )
+                        }
                     }
                 }
-            }
 
-            if (isSearchFocused) {
-                TextButton(
-                    onClick = {
-                        focusManager.clearFocus()
-                        onSearchQueryChange("")
-                    },
-                    modifier = Modifier.height(48.dp)
-                ) {
-                    Text(
-                        text = "Cancel",
-                        color = AccentOrange,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                if (isSearchFocused) {
+                    TextButton(
+                        onClick = {
+                            focusManager.clearFocus()
+                            onSearchQueryChange("")
+                        },
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Text(
+                            text = "Cancel",
+                            color = accentColor,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
         }
@@ -757,6 +970,8 @@ private fun PinnedAlbumsSection(
     onViewArtistProfile: (String) -> Unit,
     onDeleteAlbum: (Album) -> Unit
 ) {
+    val accent = LocalGlassPalette.current.primary
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -772,12 +987,12 @@ private fun PinnedAlbumsSection(
             Icon(
                 imageVector = Icons.Default.PushPin,
                 contentDescription = null,
-                tint = AccentOrange,
+                tint = accent,
                 modifier = Modifier.size(14.dp)
             )
             Text(
                 text = "PINNED ALBUMS",
-                color = AccentOrange,
+                color = accent,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.5.sp
@@ -820,6 +1035,8 @@ private fun EmptyLibraryState(
     onPickFolder: () -> Unit,
     onPickFiles: () -> Unit
 ) {
+    val accent = LocalGlassPalette.current.primary
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -841,7 +1058,7 @@ private fun EmptyLibraryState(
                 Icon(
                     imageVector = if (isSearchActive) Icons.Default.Search else Icons.Default.Album,
                     contentDescription = null,
-                    tint = AccentOrange,
+                    tint = accent,
                     modifier = Modifier.size(46.dp)
                 )
             }
@@ -872,17 +1089,12 @@ private fun EmptyLibraryState(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(AccentOrange)
+                        .background(accent)
                         .clickable(onClick = onClearSearch)
                         .padding(horizontal = 24.dp, vertical = 14.dp)
                         .testTag("empty_clear_search_btn")
                 ) {
-                    Text(
-                        text = "Clear Search",
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Text("Clear Search", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 }
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -890,17 +1102,12 @@ private fun EmptyLibraryState(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(16.dp))
-                            .background(AccentOrange)
+                            .background(accent)
                             .clickable(onClick = onScanDevice)
                             .padding(horizontal = 20.dp, vertical = 14.dp)
                             .testTag("empty_scan_btn")
                     ) {
-                        Text(
-                            text = "Scan Device",
-                            color = Color.White,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Text("Scan Device", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
                     }
 
                     Box(
@@ -916,12 +1123,7 @@ private fun EmptyLibraryState(
                             .padding(horizontal = 20.dp, vertical = 14.dp)
                             .testTag("empty_folder_btn")
                     ) {
-                        Text(
-                            text = "Import Folder",
-                            color = TextPrimary,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Text("Import Folder", color = TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -929,19 +1131,9 @@ private fun EmptyLibraryState(
                     onClick = onPickFiles,
                     modifier = Modifier.testTag("empty_files_btn")
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.AudioFile,
-                        contentDescription = null,
-                        tint = AccentOrange,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    Icon(Icons.Default.AudioFile, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Or Pick Individual Audio Files",
-                        color = AccentOrange,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Text("Or Pick Individual Audio Files", color = accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -955,6 +1147,8 @@ private fun HiddenAlbumsDialog(
     onUnhideAll: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val accent = LocalGlassPalette.current.primary
+
     Dialog(onDismissRequest = onDismiss) {
         Box(
             modifier = Modifier
@@ -971,7 +1165,6 @@ private fun HiddenAlbumsDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -989,41 +1182,21 @@ private fun HiddenAlbumsDialog(
                                 .border(1.dp, Color(0x66A78BFA), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.VisibilityOff,
-                                contentDescription = null,
-                                tint = Color(0xFFA78BFA),
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Icon(Icons.Default.VisibilityOff, contentDescription = null, tint = Color(0xFFA78BFA), modifier = Modifier.size(20.dp))
                         }
                         Column {
-                            Text(
-                                text = "Hidden Albums",
-                                color = TextPrimary,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "${hiddenAlbums.size} album${if (hiddenAlbums.size == 1) "" else "s"} hidden",
-                                color = TextMuted,
-                                fontSize = 12.sp
-                            )
+                            Text("Hidden Albums", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text("${hiddenAlbums.size} album${if (hiddenAlbums.size == 1) "" else "s"} hidden", color = TextMuted, fontSize = 12.sp)
                         }
                     }
 
                     IconButton(onClick = onDismiss) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Close",
-                            tint = TextMuted,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = TextMuted, modifier = Modifier.size(18.dp))
                     }
                 }
 
                 HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
 
-                // Hidden albums list
                 if (hiddenAlbums.isEmpty()) {
                     Box(
                         modifier = Modifier
@@ -1031,11 +1204,7 @@ private fun HiddenAlbumsDialog(
                             .padding(vertical = 24.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = "No hidden albums",
-                            color = TextMuted,
-                            fontSize = 14.sp
-                        )
+                        Text("No hidden albums", color = TextMuted, fontSize = 14.sp)
                     }
                 } else {
                     LazyColumn(
@@ -1054,11 +1223,7 @@ private fun HiddenAlbumsDialog(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(end = 8.dp)
-                                ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                     Text(
                                         text = hidden.albumName.ifBlank { "Unknown Album" },
                                         color = TextPrimary,
@@ -1091,18 +1256,8 @@ private fun HiddenAlbumsDialog(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Visibility,
-                                            contentDescription = null,
-                                            tint = Color(0xFFA78BFA),
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Text(
-                                            text = "Unhide",
-                                            color = Color(0xFFA78BFA),
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
+                                        Icon(Icons.Default.Visibility, contentDescription = null, tint = Color(0xFFA78BFA), modifier = Modifier.size(14.dp))
+                                        Text("Unhide", color = Color(0xFFA78BFA), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }
@@ -1111,25 +1266,14 @@ private fun HiddenAlbumsDialog(
 
                     HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
 
-                    // Unhide all action
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End
                     ) {
                         TextButton(onClick = onUnhideAll) {
-                            Icon(
-                                imageVector = Icons.Default.Restore,
-                                contentDescription = null,
-                                tint = AccentOrange,
-                                modifier = Modifier.size(16.dp)
-                            )
+                            Icon(Icons.Default.Restore, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Unhide All Albums",
-                                color = AccentOrange,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Text("Unhide All Albums", color = accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -1167,7 +1311,6 @@ private fun ArtistsListDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1185,40 +1328,20 @@ private fun ArtistsListDialog(
                                 .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.6f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Person,
-                                contentDescription = null,
-                                tint = Color(0xFF38BDF8),
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Icon(Icons.Default.Person, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(20.dp))
                         }
 
                         Column {
-                            Text(
-                                text = "Library Artists",
-                                color = TextPrimary,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "${artists.size} total discovered",
-                                color = TextSecondary,
-                                fontSize = 12.sp
-                            )
+                            Text("Library Artists", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text("${artists.size} total discovered", color = TextSecondary, fontSize = 12.sp)
                         }
                     }
 
                     IconButton(onClick = onDismiss) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Close",
-                            tint = TextMuted,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = TextMuted, modifier = Modifier.size(18.dp))
                     }
                 }
 
-                // Filter search
                 if (artists.size > 6) {
                     Box(
                         modifier = Modifier
@@ -1234,30 +1357,17 @@ private fun ArtistsListDialog(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Search,
-                                contentDescription = null,
-                                tint = TextMuted,
-                                modifier = Modifier.size(16.dp)
-                            )
+                            Icon(Icons.Default.Search, contentDescription = null, tint = TextMuted, modifier = Modifier.size(16.dp))
                             BasicTextField(
                                 value = artistSearch,
                                 onValueChange = { artistSearch = it },
                                 singleLine = true,
-                                textStyle = TextStyle(
-                                    color = TextPrimary,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium
-                                ),
+                                textStyle = TextStyle(color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium),
                                 cursorBrush = SolidColor(Color(0xFF38BDF8)),
                                 modifier = Modifier.weight(1f),
                                 decorationBox = { innerTextField ->
                                     if (artistSearch.isEmpty()) {
-                                        Text(
-                                            text = "Filter artists...",
-                                            color = TextMuted,
-                                            fontSize = 13.sp
-                                        )
+                                        Text("Filter artists...", color = TextMuted, fontSize = 13.sp)
                                     }
                                     innerTextField()
                                 }
@@ -1268,7 +1378,6 @@ private fun ArtistsListDialog(
 
                 HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
 
-                // Artists Scroll List
                 if (filteredArtists.isEmpty()) {
                     Box(
                         modifier = Modifier
@@ -1311,19 +1420,10 @@ private fun ArtistsListDialog(
                                         modifier = Modifier
                                             .size(32.dp)
                                             .clip(CircleShape)
-                                            .background(
-                                                Brush.linearGradient(
-                                                    listOf(Color(0xFF38BDF8), Color(0xFF6366F1))
-                                                )
-                                            ),
+                                            .background(Brush.linearGradient(listOf(Color(0xFF38BDF8), Color(0xFF6366F1)))),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text(
-                                            text = artistName.take(1).uppercase(),
-                                            color = Color.White,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 14.sp
-                                        )
+                                        Text(artistName.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                                     }
 
                                     Text(
@@ -1336,12 +1436,7 @@ private fun ArtistsListDialog(
                                     )
                                 }
 
-                                Text(
-                                    text = "View Profile →",
-                                    color = Color(0xFF38BDF8),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Text("View Profile →", color = Color(0xFF38BDF8), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }

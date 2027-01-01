@@ -121,6 +121,8 @@ fun QueueSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val listState = rememberLazyListState()
+    val palette = com.example.ui.theme.LocalGlassPalette.current
+    val activeAccent = palette.primary
 
     // Drag-to-reorder state
     var draggingIndex by remember { mutableStateOf<Int?>(null) }
@@ -130,163 +132,206 @@ fun QueueSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = QueueBackground,
+        containerColor = palette.scaffoldBase,
         dragHandle = null,
         modifier = Modifier
             .fillMaxSize()
             .testTag("queue_sheet")
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .background(QueueBackground)
-        ) {
-            // Top Mini Now-Playing Strip (As seen in Reference Screenshot)
-            if (currentTrack != null) {
-                TopMiniTrackBar(
-                    track = currentTrack,
-                    isPlaying = isPlaying,
-                    currentPositionMs = currentPositionMs,
-                    durationMs = durationMs,
-                    onTogglePlay = onTogglePlay
-                )
-            }
+        Box(modifier = Modifier.fillMaxSize()) {
+            AmbientMeshBackground(
+                currentTrack = currentTrack,
+                isPlaying = isPlaying,
+                primaryColorOverride = palette.primary,
+                secondaryColorOverride = palette.secondary,
+                themeStyle = palette.themeStyle,
+                modifier = Modifier.fillMaxSize()
+            )
 
-            // Top Drag Handle Chevron
-            Box(
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp, bottom = 4.dp),
-                contentAlignment = Alignment.Center
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
             ) {
-                Icon(
-                    imageVector = Icons.Default.KeyboardArrowDown,
-                    contentDescription = "Dismiss Queue",
-                    tint = QueueSlateMuted.copy(alpha = 0.6f),
-                    modifier = Modifier
-                        .size(28.dp)
-                        .bounceClickable { onDismiss() }
-                )
-            }
-
-            // Main Queue Header: Clean Title + Track Count (Top buttons removed as requested)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = "Queue",
-                        fontSize = 28.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = QueueTextPrimary,
-                        letterSpacing = (-0.5).sp
-                    )
-                    Text(
-                        text = "${queue.size} songs • ${formatTotalDuration(queue.sumOf { it.durationMs })}",
-                        fontSize = 12.5.sp,
-                        color = QueueSlateMuted,
-                        fontWeight = FontWeight.Medium
+                // Top Mini Now-Playing Strip
+                if (currentTrack != null) {
+                    TopMiniTrackBar(
+                        track = currentTrack,
+                        isPlaying = isPlaying,
+                        currentPositionMs = currentPositionMs,
+                        durationMs = durationMs,
+                        accentColor = activeAccent,
+                        onTogglePlay = onTogglePlay
                     )
                 }
-            }
 
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // Reorderable Queue Song List
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .padding(horizontal = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                itemsIndexed(
-                    items = queue,
-                    key = { index, track -> "${track.id}_$index" }
-                ) { index, track ->
-                    val isCurrent = index == currentIndex
-                    val isDraggingThis = draggingIndex == index
-
-                    // Elevation and Scale when dragging
-                    val elevation by animateDpAsState(
-                        targetValue = if (isDraggingThis) 14.dp else 0.dp,
-                        label = "dragElevation"
-                    )
-                    val scale by animateFloatAsState(
-                        targetValue = if (isDraggingThis) 1.03f else 1f,
-                        label = "dragScale"
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .zIndex(if (isDraggingThis) 10f else 1f)
-                            .offset {
-                                if (isDraggingThis) {
-                                    IntOffset(0, dragOffsetY.roundToInt())
-                                } else {
-                                    IntOffset.Zero
-                                }
-                            }
-                            .graphicsLayer {
-                                scaleX = scale
-                                scaleY = scale
-                                shadowElevation = elevation.toPx()
-                            }
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(if (isDraggingThis) QueueCardSurface else Color.Transparent)
-                            .border(
-                                width = if (isDraggingThis) 1.5.dp else 0.dp,
-                                color = if (isDraggingThis) QueueGoldAccent.copy(alpha = 0.6f) else Color.Transparent,
-                                shape = RoundedCornerShape(18.dp)
-                            )
-                            .padding(vertical = 6.dp)
+                // Top Drag Handle Chevron (48dp touch target)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    androidx.compose.material3.IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("queue_dismiss_btn")
                     ) {
-                        QueueTrackRowItem(
-                            track = track,
-                            isCurrent = isCurrent,
-                            isPlaying = isPlaying && isCurrent,
-                            hasLyrics = hasLyrics(track),
-                            onPlay = { onPlayTrackAt(index) },
-                            onDragStarted = {
-                                draggingIndex = index
-                                dragOffsetY = 0f
-                            },
-                            onDrag = { dragDelta ->
-                                dragOffsetY += dragDelta
-                                val targetMove = (dragOffsetY / itemHeightPx).toInt()
-                                if (targetMove != 0) {
-                                    val newIdx = (index + targetMove).coerceIn(0, queue.size - 1)
-                                    if (newIdx != index) {
-                                        onMoveQueueItem(index, newIdx)
-                                        draggingIndex = newIdx
-                                        dragOffsetY -= targetMove * itemHeightPx
-                                    }
-                                }
-                            },
-                            onDragEnded = {
-                                draggingIndex = null
-                                dragOffsetY = 0f
-                            }
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = "Dismiss Queue",
+                            tint = QueueSlateMuted.copy(alpha = 0.8f),
+                            modifier = Modifier.size(28.dp)
                         )
                     }
                 }
-            }
 
-            // Bottom Segmented Pill Control Bar: Left removed, Middle = Play in Order, Right = Shuffle Next
-            QueueBottomSegmentedBar(
-                playMode = playMode,
-                isShuffleEnabled = isShuffleEnabled,
-                onPlayInOrder = onPlayInOrder,
-                onShuffleUpcoming = onShuffleUpcoming
-            )
+                // Main Queue Header: Title + Track Count + Clear Up Next
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "Up Next Queue",
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = QueueTextPrimary,
+                            letterSpacing = (-0.5).sp
+                        )
+                        Text(
+                            text = "${queue.size} songs • ${formatTotalDuration(queue.sumOf { it.durationMs })}",
+                            fontSize = 12.5.sp,
+                            color = QueueSlateMuted,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+
+                    if (queue.size > currentIndex + 1) {
+                        androidx.compose.material3.TextButton(
+                            onClick = onClearQueue,
+                            modifier = Modifier.testTag("queue_clear_upcoming_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ClearAll,
+                                contentDescription = null,
+                                tint = activeAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Clear Next",
+                                color = activeAccent,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                // Reorderable Queue Song List
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    itemsIndexed(
+                        items = queue,
+                        key = { index, track -> "${track.id}_$index" }
+                    ) { index, track ->
+                        val isCurrent = index == currentIndex
+                        val isDraggingThis = draggingIndex == index
+
+                        val elevation by animateDpAsState(
+                            targetValue = if (isDraggingThis) 14.dp else 0.dp,
+                            label = "dragElevation"
+                        )
+                        val scale by animateFloatAsState(
+                            targetValue = if (isDraggingThis) 1.03f else 1f,
+                            label = "dragScale"
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .zIndex(if (isDraggingThis) 10f else 1f)
+                                .offset {
+                                    if (isDraggingThis) {
+                                        IntOffset(0, dragOffsetY.roundToInt())
+                                    } else {
+                                        IntOffset.Zero
+                                    }
+                                }
+                                .graphicsLayer {
+                                    scaleX = scale
+                                    scaleY = scale
+                                    shadowElevation = elevation.toPx()
+                                }
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(
+                                    when {
+                                        isDraggingThis -> palette.navSurface
+                                        isCurrent -> activeAccent.copy(alpha = 0.14f)
+                                        else -> Color.White.copy(alpha = 0.04f)
+                                    }
+                                )
+                                .border(
+                                    width = if (isDraggingThis || isCurrent) 1.dp else 0.dp,
+                                    color = if (isDraggingThis || isCurrent) activeAccent.copy(alpha = 0.45f) else Color.Transparent,
+                                    shape = RoundedCornerShape(18.dp)
+                                )
+                                .padding(vertical = 4.dp, horizontal = 4.dp)
+                        ) {
+                            QueueTrackRowItem(
+                                track = track,
+                                isCurrent = isCurrent,
+                                isPlaying = isPlaying && isCurrent,
+                                hasLyrics = hasLyrics(track),
+                                accentColor = activeAccent,
+                                onPlay = { onPlayTrackAt(index) },
+                                onRemove = { onRemoveFromQueue(index) },
+                                onDragStarted = {
+                                    draggingIndex = index
+                                    dragOffsetY = 0f
+                                },
+                                onDrag = { dragDelta ->
+                                    dragOffsetY += dragDelta
+                                    val targetMove = (dragOffsetY / itemHeightPx).toInt()
+                                    if (targetMove != 0) {
+                                        val newIdx = (index + targetMove).coerceIn(0, queue.size - 1)
+                                        if (newIdx != index) {
+                                            onMoveQueueItem(index, newIdx)
+                                            draggingIndex = newIdx
+                                            dragOffsetY -= targetMove * itemHeightPx
+                                        }
+                                    }
+                                },
+                                onDragEnded = {
+                                    draggingIndex = null
+                                    dragOffsetY = 0f
+                                }
+                            )
+                        }
+                    }
+                }
+
+                // Bottom Segmented Pill Control Bar
+                QueueBottomSegmentedBar(
+                    playMode = playMode,
+                    isShuffleEnabled = isShuffleEnabled,
+                    accentColor = activeAccent,
+                    onPlayInOrder = onPlayInOrder,
+                    onShuffleUpcoming = onShuffleUpcoming
+                )
+            }
         }
     }
 }
@@ -300,6 +345,7 @@ private fun TopMiniTrackBar(
     isPlaying: Boolean,
     currentPositionMs: Long,
     durationMs: Long,
+    accentColor: Color = QueueGoldAccent,
     onTogglePlay: () -> Unit
 ) {
     val progress = if (durationMs > 0) currentPositionMs.toFloat() / durationMs.toFloat() else 0f
@@ -409,7 +455,9 @@ private fun QueueTrackRowItem(
     isCurrent: Boolean,
     isPlaying: Boolean,
     hasLyrics: Boolean,
+    accentColor: Color = QueueGoldAccent,
     onPlay: () -> Unit,
+    onRemove: () -> Unit = {},
     onDragStarted: () -> Unit,
     onDrag: (Float) -> Unit,
     onDragEnded: () -> Unit
@@ -468,9 +516,9 @@ private fun QueueTrackRowItem(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = track.title,
-                fontSize = 16.sp,
+                fontSize = 15.5.sp,
                 fontWeight = FontWeight.Bold,
-                color = if (isCurrent) QueueGoldAccent else QueueTextPrimary,
+                color = if (isCurrent) accentColor else QueueTextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -514,10 +562,23 @@ private fun QueueTrackRowItem(
             }
         }
 
-        // Drag Handle Icon (=) on the right
+        // Remove from queue button (48dp touch target)
+        androidx.compose.material3.IconButton(
+            onClick = onRemove,
+            modifier = Modifier.testTag("queue_remove_${track.id}")
+        ) {
+            Icon(
+                imageVector = androidx.compose.material.icons.Icons.Default.ClearAll,
+                contentDescription = "Remove from queue",
+                tint = QueueSlateMuted.copy(alpha = 0.72f),
+                modifier = Modifier.size(18.dp)
+            )
+        }
+
+        // Drag Handle Icon (=) on the right (48dp touch target)
         Box(
             modifier = Modifier
-                .size(44.dp)
+                .size(48.dp)
                 .pointerInput(Unit) {
                     detectVerticalDragGestures(
                         onDragStart = { onDragStarted() },
@@ -536,7 +597,7 @@ private fun QueueTrackRowItem(
                 painter = painterResource(R.drawable.ic_reorder_handle),
                 contentDescription = "Drag to reorder",
                 tint = QueueSlateMuted.copy(alpha = 0.85f),
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.size(22.dp)
             )
         }
     }
@@ -620,6 +681,7 @@ private fun EqualizerVisualizerBars(isPlaying: Boolean) {
 private fun QueueBottomSegmentedBar(
     playMode: PlayMode,
     isShuffleEnabled: Boolean,
+    accentColor: Color = QueueGoldAccent,
     onPlayInOrder: () -> Unit,
     onShuffleUpcoming: () -> Unit
 ) {
@@ -638,6 +700,7 @@ private fun QueueBottomSegmentedBar(
             label = "Play in Order",
             contentDescription = "Play in Order",
             isActive = isOrderActive,
+            accentColor = accentColor,
             modifier = Modifier.weight(1f),
             onClick = { onPlayInOrder() }
         )
@@ -648,6 +711,7 @@ private fun QueueBottomSegmentedBar(
             label = "Shuffle Next",
             contentDescription = "Shuffle Next Songs",
             isActive = isShuffleEnabled,
+            accentColor = accentColor,
             modifier = Modifier.weight(1f),
             onClick = { onShuffleUpcoming() }
         )
@@ -660,12 +724,13 @@ private fun QueuePillButtonWithLabel(
     label: String,
     contentDescription: String,
     isActive: Boolean,
+    accentColor: Color = QueueGoldAccent,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val backgroundColor = if (isActive) QueueGoldAccent else QueueSlateDark
-    val contentColor = if (isActive) Color(0xFF131F21) else QueueTextPrimary
-    val iconColor = if (isActive) Color(0xFF131F21) else QueueGoldAccent
+    val backgroundColor = if (isActive) accentColor else QueueSlateDark
+    val contentColor = if (isActive) Color.White else QueueTextPrimary
+    val iconColor = if (isActive) Color.White else accentColor
 
     Box(
         modifier = modifier

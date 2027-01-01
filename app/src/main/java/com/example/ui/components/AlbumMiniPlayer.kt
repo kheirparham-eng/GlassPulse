@@ -103,16 +103,13 @@ fun AlbumMiniPlayer(
         val latestOnSkipNext by rememberUpdatedState(onSkipNext)
         val latestOnSkipPrevious by rememberUpdatedState(onSkipPrevious)
 
-        val primaryAccent by animateColorAsState(
-            targetValue = activeAlbum?.primaryColor ?: track.ambientPrimaryColor,
-            animationSpec = tween(500),
-            label = "miniPrimary"
+        val artUri = track.albumArtUri?.ifBlank { null } ?: activeAlbum?.albumArtUri?.ifBlank { null }
+        val (primaryAccent, secondaryAccent) = com.example.ui.theme.rememberDynamicArtworkColors(
+            artUri = artUri,
+            fallbackPrimary = activeAlbum?.primaryColor ?: track.ambientPrimaryColor,
+            fallbackSecondary = activeAlbum?.secondaryColor ?: track.ambientSecondaryColor
         )
-        val secondaryAccent by animateColorAsState(
-            targetValue = activeAlbum?.secondaryColor ?: track.ambientSecondaryColor,
-            animationSpec = tween(500),
-            label = "miniSecondary"
-        )
+        val palette = com.example.ui.theme.LocalGlassPalette.current
 
         val totalTracks = activeAlbum?.trackCount?.coerceAtLeast(1) ?: 1
         val displayTrackIndex = (activeTrackIndex + 1).coerceIn(1, totalTracks)
@@ -127,7 +124,6 @@ fun AlbumMiniPlayer(
             }
         }
 
-        val artUri = track.albumArtUri?.ifBlank { null } ?: activeAlbum?.albumArtUri?.ifBlank { null }
         var artLoadFailed by remember(artUri) { mutableStateOf(false) }
         var dragX by remember { mutableFloatStateOf(0f) }
 
@@ -137,7 +133,7 @@ fun AlbumMiniPlayer(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 600.dp)
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .padding(horizontal = 12.dp, vertical = 6.dp)
                 .shadow(
                     elevation = 20.dp,
                     shape = cardShape,
@@ -145,21 +141,13 @@ fun AlbumMiniPlayer(
                     spotColor = Color.Black.copy(alpha = 0.85f)
                 )
                 .clip(cardShape)
+                .background(palette.navSurface)
                 .background(
                     brush = Brush.horizontalGradient(
                         colors = listOf(
-                            Color(0xF2151826),
-                            Color(0xF2111420),
-                            Color(0xF2171929)
-                        )
-                    )
-                )
-                .background(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            primaryAccent.copy(alpha = 0.16f),
+                            primaryAccent.copy(alpha = 0.20f),
                             Color.Transparent,
-                            secondaryAccent.copy(alpha = 0.12f)
+                            secondaryAccent.copy(alpha = 0.14f)
                         )
                     )
                 )
@@ -167,8 +155,8 @@ fun AlbumMiniPlayer(
                     width = 1.dp,
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = 0.24f),
-                            Color.White.copy(alpha = 0.08f)
+                            primaryAccent.copy(alpha = 0.34f),
+                            Color.White.copy(alpha = 0.09f)
                         )
                     ),
                     shape = cardShape

@@ -50,8 +50,19 @@ class PlayerRepository(private val playerDao: PlayerDao) {
         }
     }
 
+    suspend fun getAllTracksDirect(): List<AudioTrack> {
+        return playerDao.getAllTracksDirect().map { it.toAudioTrack() }
+    }
+
     suspend fun insertTracks(tracks: List<AudioTrack>) {
         playerDao.insertTracks(tracks.map { TrackEntity.fromAudioTrack(it) })
+    }
+
+    suspend fun syncTracks(tracksToUpsert: List<AudioTrack>, trackIdsToDelete: List<Long>) {
+        playerDao.syncCachedTracks(
+            tracksToUpsert = tracksToUpsert.map { TrackEntity.fromAudioTrack(it) },
+            trackIdsToDelete = trackIdsToDelete
+        )
     }
 
     suspend fun insertTrack(track: AudioTrack) {
@@ -60,11 +71,16 @@ class PlayerRepository(private val playerDao: PlayerDao) {
 
     suspend fun deleteTrack(trackId: Long) {
         playerDao.deleteTrack(trackId)
+        playerDao.deletePlaylistRefsByTrackIds(listOf(trackId))
     }
 
     suspend fun deleteTracks(tracks: List<AudioTrack>) {
         if (tracks.isEmpty()) return
-        playerDao.deleteTracksByIds(tracks.map { it.id })
+        val ids = tracks.map { it.id }
+        ids.chunked(500).forEach { chunk ->
+            playerDao.deleteTracksByIds(chunk)
+            playerDao.deletePlaylistRefsByTrackIds(chunk)
+        }
     }
 
     suspend fun setFavorite(trackId: Long, isFavorite: Boolean) {

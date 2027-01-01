@@ -161,11 +161,17 @@ fun LyricsViewerSheet(
         dragHandle = null,
         modifier = Modifier.fillMaxSize().testTag("lyrics_viewer_sheet")
     ) {
+        val palette = com.example.ui.theme.LocalGlassPalette.current
+        val accentColor = palette.primary
+
         Box(modifier = Modifier.fillMaxSize()) {
-            // Ambient glow background
+            // Ambient glow background reacting to active artwork colors and theme style
             AmbientMeshBackground(
                 currentTrack = track,
                 isPlaying = isPlaying,
+                primaryColorOverride = palette.primary,
+                secondaryColorOverride = palette.secondary,
+                themeStyle = palette.themeStyle,
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -174,35 +180,42 @@ fun LyricsViewerSheet(
                     .fillMaxSize()
                     .statusBarsPadding()
                     .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
             ) {
-                // Top Action Bar
+                // Top Action Bar (48dp accessible touch targets)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Close button
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(GlassSurface)
-                            .border(1.dp, GlassBorder, CircleShape)
-                            .clickable { onDismiss() }
-                            .testTag("close_lyrics_btn"),
-                        contentAlignment = Alignment.Center
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("close_lyrics_btn")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.KeyboardArrowDown,
-                            contentDescription = "Close",
-                            tint = TextPrimary,
-                            modifier = Modifier.size(24.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(GlassSurface)
+                                .border(1.dp, GlassBorder, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.KeyboardArrowDown,
+                                contentDescription = "Close lyrics",
+                                tint = TextPrimary,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
                     }
 
                     // Track & Lyric Tag Header
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 8.dp)
+                    ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -210,14 +223,14 @@ fun LyricsViewerSheet(
                             Icon(
                                 imageVector = Icons.Default.Mic,
                                 contentDescription = null,
-                                tint = ImmersiveOrange,
+                                tint = accentColor,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
                                 text = if (lyrics?.isSynced == true) "SYNCHRONIZED LYRICS" else "LYRICS",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = ImmersiveOrange,
+                                color = accentColor,
                                 letterSpacing = 2.sp
                             )
                         }
@@ -231,24 +244,24 @@ fun LyricsViewerSheet(
                         )
                     }
 
-                    // Edit / Import Menu
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    IconButton(
+                        onClick = {
+                            editedLyricsText = lyrics?.rawText ?: ""
+                            isEditingLyrics = !isEditingLyrics
+                        },
+                        modifier = Modifier.testTag("edit_lyrics_btn")
+                    ) {
                         Box(
                             modifier = Modifier
                                 .size(40.dp)
                                 .clip(CircleShape)
                                 .background(GlassSurface)
-                                .border(1.dp, GlassBorder, CircleShape)
-                                .clickable {
-                                    editedLyricsText = lyrics?.rawText ?: ""
-                                    isEditingLyrics = !isEditingLyrics
-                                }
-                                .testTag("edit_lyrics_btn"),
+                                .border(1.dp, GlassBorder, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = if (isEditingLyrics) Icons.Default.Close else Icons.Default.Edit,
-                                contentDescription = "Edit Lyrics",
+                                contentDescription = if (isEditingLyrics) "Cancel editing" else "Edit Lyrics",
                                 tint = TextSecondary,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -256,7 +269,7 @@ fun LyricsViewerSheet(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 // Content View (Editor or Lyrics List or Fallback Empty State)
                 if (isEditingLyrics) {
@@ -465,7 +478,7 @@ fun LyricsViewerSheet(
                             )
 
                             Text(
-                                text = "Add synchronized .lrc or plain text lyrics to sing along with this track.",
+                                text = "Place a matching .lrc file next to this song, import one below, or paste synced lyrics to follow along live.",
                                 color = TextSecondary,
                                 fontSize = 13.sp,
                                 textAlign = TextAlign.Center,
@@ -548,7 +561,7 @@ fun LyricsViewerSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = track?.title ?: "",
                                 color = TextPrimary,
@@ -561,25 +574,31 @@ fun LyricsViewerSheet(
                                 text = "${formatTimestamp(currentPositionMs)} • ${track?.artist ?: ""}",
                                 color = TextSecondary,
                                 fontSize = 11.sp,
-                                fontFamily = FontFamily.Monospace
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
-                        // Play / Pause Circle
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(ImmersiveOrange)
-                                .clickable { onTogglePlay() },
-                            contentAlignment = Alignment.Center
+                        // Play / Pause Circle (48dp touch target)
+                        IconButton(
+                            onClick = onTogglePlay,
+                            modifier = Modifier.testTag("lyrics_play_pause_btn")
                         ) {
-                            Icon(
-                                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                contentDescription = if (isPlaying) "Pause" else "Play",
-                                tint = Color.Black,
-                                modifier = Modifier.size(22.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(accentColor),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                    contentDescription = if (isPlaying) "Pause" else "Play",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
                         }
                     }
                 }

@@ -5,6 +5,7 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
@@ -12,6 +13,9 @@ import kotlinx.coroutines.flow.Flow
 interface PlayerDao {
     @Query("SELECT * FROM cached_tracks ORDER BY title ASC")
     fun getAllTracks(): Flow<List<TrackEntity>>
+
+    @Query("SELECT * FROM cached_tracks")
+    suspend fun getAllTracksDirect(): List<TrackEntity>
 
     @Query("SELECT * FROM cached_tracks WHERE isFavorite = 1 ORDER BY dateAdded DESC")
     fun getFavoriteTracks(): Flow<List<TrackEntity>>
@@ -34,8 +38,26 @@ interface PlayerDao {
     @Query("DELETE FROM cached_tracks WHERE id IN (:trackIds)")
     suspend fun deleteTracksByIds(trackIds: List<Long>)
 
+    @Query("DELETE FROM playlist_tracks WHERE trackId IN (:trackIds)")
+    suspend fun deletePlaylistRefsByTrackIds(trackIds: List<Long>)
+
     @Query("DELETE FROM cached_tracks")
     suspend fun clearTracks()
+
+    @Transaction
+    suspend fun syncCachedTracks(tracksToUpsert: List<TrackEntity>, trackIdsToDelete: List<Long>) {
+        if (trackIdsToDelete.isNotEmpty()) {
+            trackIdsToDelete.chunked(500).forEach { chunk ->
+                deleteTracksByIds(chunk)
+                deletePlaylistRefsByTrackIds(chunk)
+            }
+        }
+        if (tracksToUpsert.isNotEmpty()) {
+            tracksToUpsert.chunked(500).forEach { chunk ->
+                insertTracks(chunk)
+            }
+        }
+    }
 
     // Playlists
     @Query("SELECT * FROM playlists ORDER BY createdAt DESC")

@@ -29,7 +29,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.sin
 
 class AudioEngine(context: Context) {
@@ -53,12 +55,17 @@ class AudioEngine(context: Context) {
 
     private var mediaPlayer: MediaPlayer? = null
     private var isMediaPlayerPrepared = false
+    private var activeAudioSessionId: Int = 0
+    private var appliedPlaybackSpeed: Float = 1.0f
+    private val playbackGeneration = AtomicLong(0L)
+    private var volumeRampJob: Job? = null
     private var pcmAudioTrack: AndroidAudioTrack? = null
     private var pcmSynthesizerJob: Job? = null
     private val isPcmRunning = AtomicBoolean(false)
 
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
+    @Suppress("DEPRECATION")
     private var virtualizer: Virtualizer? = null
 
     // Album & Playlist State Flows (owned by singleton so background & reopen stay 100% in sync)
@@ -70,6 +77,9 @@ class AudioEngine(context: Context) {
 
     private val _playMode = MutableStateFlow(PlayMode.SEQUENCE)
     val playMode: StateFlow<PlayMode> = _playMode.asStateFlow()
+
+    private val _queue = MutableStateFlow<List<AudioTrack>>(emptyList())
+    val queue: StateFlow<List<AudioTrack>> = _queue.asStateFlow()
 
     // Player State Flows
     private val _currentTrack = MutableStateFlow<AudioTrack?>(null)
@@ -131,6 +141,7 @@ class AudioEngine(context: Context) {
         val boundedIndex = startTrackIndex.coerceIn(0, album.tracks.size - 1)
         _activeAlbum.value = album
         activePlaylist = album.tracks
+        _queue.value = album.tracks
         _activeTrackIndex.value = boundedIndex
         val trackToPlay = album.tracks[boundedIndex]
         playTrack(trackToPlay, startPositionMs)
@@ -140,6 +151,7 @@ class AudioEngine(context: Context) {
         stopPlayback()
         _activeAlbum.value = null
         activePlaylist = emptyList()
+        _queue.value = emptyList()
         _activeTrackIndex.value = 0
         _currentTrack.value = null
         _currentPositionMs.value = 0L
@@ -147,9 +159,120 @@ class AudioEngine(context: Context) {
         bumpStateVersion()
     }
 
+    fun playTrackAt(index: Int) {
+        if (index !in activePlaylist.indices) return
+        _activeTrackIndex.value = index
+        playTrack(activePlaylist[index], 0L)
+    }
+
+    fun playNext(track: AudioTrack) {
+        if (activePlaylist.isEmpty()) {
+            val singleAlbum = Album(
+                id = "queue_${track.id}",
+                name = track.album.ifBlank { "Now Playing Queue" },
+                artist = track.artist.ifBlank { "Unknown Artist" },
+                year = track.year,
+                albumArtUri = track.albumArtUri,
+                tracks = listOf(track)
+            )
+            playAlbum(singleAlbum, 0)
+            return
+        }
+        val currentIdx = _activeTrackIndex.value.coerceIn(0, activePlaylist.lastIndex)
+        val mutable = activePlaylist.toMutableList()
+        val insertIdx = (currentIdx + 1).coerceAtMost(mutable.size)
+        mutable.add(insertIdx, track)
+        activePlaylist = mutable
+        _queue.value = mutable
+        _activeAlbum.value = _activeAlbum.value?.copy(tracks = mutable)
+    }
+
+    fun addToQueue(track: AudioTrack) {
+        if (activePlaylist.isEmpty()) {
+            playNext(track)
+            return
+        }
+        val mutable = activePlaylist.toMutableList()
+        mutable.add(track)
+        activePlaylist = mutable
+        _queue.value = mutable
+        _activeAlbum.value = _activeAlbum.value?.copy(tracks = mutable)
+    }
+
+    fun removeFromQueue(index: Int) {
+        if (index !in activePlaylist.indices) return
+        val mutable = activePlaylist.toMutableList()
+        mutable.removeAt(index)
+        if (mutable.isEmpty()) {
+            clearActiveAlbum()
+            return
+        }
+        val currentIdx = _activeTrackIndex.value
+        activePlaylist = mutable
+        _queue.value = mutable
+        _activeAlbum.value = _activeAlbum.value?.copy(tracks = mutable)
+
+        when {
+            index == currentIdx -> {
+                val nextIdx = currentIdx.coerceIn(0, mutable.lastIndex)
+                _activeTrackIndex.value = nextIdx
+                playTrack(mutable[nextIdx], 0L)
+            }
+            index < currentIdx -> {
+                _activeTrackIndex.value = (currentIdx - 1).coerceAtLeast(0)
+            }
+        }
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        if (fromIndex !in activePlaylist.indices || toIndex !in activePlaylist.indices || fromIndex == toIndex) return
+        val mutable = activePlaylist.toMutableList()
+        val item = mutable.removeAt(fromIndex)
+        mutable.add(toIndex, item)
+
+        val currentIdx = _activeTrackIndex.value
+        val newCurrentIdx = when {
+            currentIdx == fromIndex -> toIndex
+            fromIndex < currentIdx && toIndex >= currentIdx -> currentIdx - 1
+            fromIndex > currentIdx && toIndex <= currentIdx -> currentIdx + 1
+            else -> currentIdx
+        }
+
+        activePlaylist = mutable
+        _queue.value = mutable
+        _activeTrackIndex.value = newCurrentIdx.coerceIn(0, mutable.lastIndex)
+        _activeAlbum.value = _activeAlbum.value?.copy(tracks = mutable)
+    }
+
+    fun shuffleUpcomingQueue() {
+        val currentIdx = _activeTrackIndex.value
+        if (activePlaylist.size <= currentIdx + 2) return
+        val head = activePlaylist.subList(0, currentIdx + 1)
+        val tail = activePlaylist.subList(currentIdx + 1, activePlaylist.size).shuffled()
+        val updated = head + tail
+        activePlaylist = updated
+        _queue.value = updated
+        _activeAlbum.value = _activeAlbum.value?.copy(tracks = updated)
+    }
+
+    fun clearUpcomingQueue() {
+        val currentIdx = _activeTrackIndex.value
+        if (activePlaylist.isEmpty() || currentIdx !in activePlaylist.indices) return
+        val updated = activePlaylist.subList(0, currentIdx + 1).toList()
+        activePlaylist = updated
+        _queue.value = updated
+        _activeAlbum.value = _activeAlbum.value?.copy(tracks = updated)
+    }
+
     fun removeTrackFromActivePlaylist(trackId: Long) {
+        removeTracksFromActivePlaylist(setOf(trackId))
+    }
+
+    fun removeTracksFromActivePlaylist(trackIds: Set<Long>) {
+        if (trackIds.isEmpty()) return
         val currentAlbum = _activeAlbum.value ?: return
-        val updatedTracks = currentAlbum.tracks.filter { it.id != trackId }
+        val updatedTracks = currentAlbum.tracks.filterNot { it.id in trackIds }
+        if (updatedTracks.size == currentAlbum.tracks.size) return
         if (updatedTracks.isEmpty()) {
             clearActiveAlbum()
             return
@@ -157,9 +280,10 @@ class AudioEngine(context: Context) {
         val updatedAlbum = currentAlbum.copy(tracks = updatedTracks)
         _activeAlbum.value = updatedAlbum
         activePlaylist = updatedTracks
+        _queue.value = updatedTracks
 
         val currentPlayingId = _currentTrack.value?.id
-        if (currentPlayingId == trackId) {
+        if (currentPlayingId != null && currentPlayingId in trackIds) {
             val nextIdx = _activeTrackIndex.value.coerceIn(0, updatedTracks.size - 1)
             _activeTrackIndex.value = nextIdx
             playTrack(updatedTracks[nextIdx])
@@ -254,14 +378,15 @@ class AudioEngine(context: Context) {
                 pause()
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                val ducked = (_volume.value * 0.25f).coerceIn(0.05f, 1f)
+                volumeRampJob?.cancel()
+                val ducked = (computeEffectiveVolume() * 0.25f).coerceIn(0.05f, 1f)
                 try {
                     mediaPlayer?.setVolume(ducked, ducked)
                     pcmAudioTrack?.setVolume(ducked)
                 } catch (_: Exception) {}
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
-                val vol = _volume.value
+                val vol = computeEffectiveVolume()
                 try {
                     mediaPlayer?.setVolume(vol, vol)
                     pcmAudioTrack?.setVolume(vol)
@@ -331,16 +456,65 @@ class AudioEngine(context: Context) {
     fun setVolume(vol: Float) {
         val clamped = vol.coerceIn(0f, 1f)
         _volume.value = clamped
+        volumeRampJob?.cancel()
+        val effective = computeEffectiveVolume()
         try {
-            mediaPlayer?.setVolume(clamped, clamped)
-            pcmAudioTrack?.setVolume(clamped)
+            mediaPlayer?.setVolume(effective, effective)
+            pcmAudioTrack?.setVolume(effective)
         } catch (e: Exception) {
             e.printStackTrace()
         }
     }
 
+    private fun computeHeadroomFactor(settings: EqualizerSettings): Float {
+        if (!hasActiveAudioFx(settings)) return 1.0f
+        val maxBandBoost = settings.bandLevels.maxOrNull()?.coerceAtLeast(0f) ?: 0f
+        val eqAttenuation = (maxBandBoost / 10f) * 0.24f
+        val bassAttenuation = settings.bassBoost.coerceIn(0f, 1f) * 0.20f
+        return (1.0f - eqAttenuation - bassAttenuation).coerceIn(0.60f, 1.0f)
+    }
+
+    private fun computeEffectiveVolume(): Float {
+        return (_volume.value * computeHeadroomFactor(currentEqualizerSettings)).coerceIn(0f, 1f)
+    }
+
+    private fun hasActiveAudioFx(settings: EqualizerSettings): Boolean {
+        if (!settings.isEnabled) return false
+        val hasBands = settings.bandLevels.any { abs(it) > 0.05f }
+        return hasBands || settings.bassBoost > 0.01f || settings.virtualizer > 0.01f
+    }
+
+    private fun startVolumeFadeIn(player: MediaPlayer, generation: Long, settleDelayMs: Long = 40L, rampDurationMs: Long = 150L) {
+        volumeRampJob?.cancel()
+        volumeRampJob = engineScope.launch {
+            if (settleDelayMs > 0L) {
+                delay(settleDelayMs)
+            }
+            val steps = 10
+            val stepDelay = (rampDurationMs / steps).coerceAtLeast(10L)
+            for (step in 1..steps) {
+                if (!isActive || playbackGeneration.get() != generation || mediaPlayer !== player || !_isPlaying.value) {
+                    return@launch
+                }
+                val t = step.toFloat() / steps.toFloat()
+                // Smooth quadratic ease-in prevents any audible click or initial volume spike
+                val vol = computeEffectiveVolume() * (t * t)
+                try {
+                    player.setVolume(vol, vol)
+                } catch (_: Exception) {
+                    return@launch
+                }
+                if (step < steps) {
+                    delay(stepDelay)
+                }
+            }
+        }
+    }
+
     private fun startMediaPlayerPlayback(track: AudioTrack, startPositionMs: Long) {
         isMediaPlayerPrepared = false
+        appliedPlaybackSpeed = 1.0f
+        val generation = playbackGeneration.incrementAndGet()
         try {
             val mp = MediaPlayer().apply {
                 setWakeMode(context, PowerManager.PARTIAL_WAKE_LOCK)
@@ -351,11 +525,17 @@ class AudioEngine(context: Context) {
                         .build()
                 )
                 setDataSource(context, Uri.parse(track.uriString))
-                val vol = _volume.value
-                setVolume(vol, vol)
+                // Start muted so codec priming & optional DSP attachment never cause an initial loud pop or noise burst
+                setVolume(0f, 0f)
                 setOnPreparedListener { player ->
-                    if (mediaPlayer !== player) return@setOnPreparedListener
+                    if (mediaPlayer !== player || playbackGeneration.get() != generation) {
+                        try {
+                            player.release()
+                        } catch (_: Exception) {}
+                        return@setOnPreparedListener
+                    }
                     isMediaPlayerPrepared = true
+                    activeAudioSessionId = player.audioSessionId
                     val actualDur = player.duration.toLong()
                     if (actualDur > 0L) {
                         _durationMs.value = actualDur
@@ -365,19 +545,29 @@ class AudioEngine(context: Context) {
                             player.seekTo(startPositionMs.toInt())
                         } catch (_: Exception) {}
                     }
-                    setupAudioFx(player.audioSessionId)
+                    // Only attach native DSP effects if the user actually enabled non-flat EQ/Bass/Spatial
+                    if (hasActiveAudioFx(currentEqualizerSettings)) {
+                        setupAudioFx(player.audioSessionId)
+                    } else {
+                        releaseAudioFx()
+                    }
+                    player.setVolume(0f, 0f)
                     player.start()
-                    applySpeed(currentEqualizerSettings.playbackSpeed)
+                    // Only invoke PlaybackParams when speed actually differs from 1.0x (avoids AudioTrack mid-stream glitch)
+                    if (abs(currentEqualizerSettings.playbackSpeed - 1.0f) > 0.01f) {
+                        applySpeed(currentEqualizerSettings.playbackSpeed)
+                    }
                     _isPlaying.value = true
                     bumpStateVersion()
+                    startVolumeFadeIn(player, generation)
                 }
                 setOnCompletionListener { player ->
-                    if (mediaPlayer !== player) return@setOnCompletionListener
+                    if (mediaPlayer !== player || playbackGeneration.get() != generation) return@setOnCompletionListener
                     _isPlaying.value = false
                     handleTrackCompleted()
                 }
                 setOnErrorListener { player, _, _ ->
-                    if (mediaPlayer !== player) return@setOnErrorListener true
+                    if (mediaPlayer !== player || playbackGeneration.get() != generation) return@setOnErrorListener true
                     isMediaPlayerPrepared = false
                     _isPlaying.value = false
                     bumpStateVersion()
@@ -503,6 +693,7 @@ class AudioEngine(context: Context) {
     }
 
     fun pause() {
+        volumeRampJob?.cancel()
         _isPlaying.value = false
         try {
             mediaPlayer?.let {
@@ -531,18 +722,22 @@ class AudioEngine(context: Context) {
         val pcm = pcmAudioTrack
         if (mp != null && isMediaPlayerPrepared) {
             try {
-                mp.setVolume(_volume.value, _volume.value)
+                val gen = playbackGeneration.get()
+                mp.setVolume(0f, 0f)
                 mp.start()
-                applySpeed(currentEqualizerSettings.playbackSpeed)
+                if (abs(currentEqualizerSettings.playbackSpeed - appliedPlaybackSpeed) > 0.01f) {
+                    applySpeed(currentEqualizerSettings.playbackSpeed)
+                }
                 _isPlaying.value = true
                 bumpStateVersion()
+                startVolumeFadeIn(mp, gen, settleDelayMs = 15L, rampDurationMs = 90L)
                 return
             } catch (e: Exception) {
                 e.printStackTrace()
             }
         } else if (pcm != null && isPcmRunning.get()) {
             try {
-                pcm.setVolume(_volume.value)
+                pcm.setVolume(computeEffectiveVolume())
                 pcm.play()
                 _isPlaying.value = true
                 bumpStateVersion()
@@ -583,8 +778,13 @@ class AudioEngine(context: Context) {
     }
 
     fun stopPlayback() {
+        playbackGeneration.incrementAndGet()
+        volumeRampJob?.cancel()
+        volumeRampJob = null
         _isPlaying.value = false
         isMediaPlayerPrepared = false
+        activeAudioSessionId = 0
+        appliedPlaybackSpeed = 1.0f
         isPcmRunning.set(false)
         pcmSynthesizerJob?.cancel()
         pcmSynthesizerJob = null
@@ -600,6 +800,9 @@ class AudioEngine(context: Context) {
         val oldMp = mediaPlayer
         mediaPlayer = null
         try {
+            oldMp?.setVolume(0f, 0f)
+        } catch (_: Exception) {}
+        try {
             oldMp?.stop()
         } catch (_: Exception) {}
         try {
@@ -611,22 +814,75 @@ class AudioEngine(context: Context) {
 
     fun applyEqualizerSettings(settings: EqualizerSettings) {
         currentEqualizerSettings = settings
-        applySpeed(settings.playbackSpeed)
+        if (abs(settings.playbackSpeed - appliedPlaybackSpeed) > 0.01f) {
+            applySpeed(settings.playbackSpeed)
+        }
 
+        val effectiveVol = computeEffectiveVolume()
+        if (volumeRampJob?.isActive != true) {
+            try {
+                mediaPlayer?.setVolume(effectiveVol, effectiveVol)
+                pcmAudioTrack?.setVolume(effectiveVol)
+            } catch (_: Exception) {}
+        }
+
+        if (!hasActiveAudioFx(settings)) {
+            releaseAudioFx()
+            return
+        }
+
+        if (activeAudioSessionId != 0 && isMediaPlayerPrepared) {
+            val needsEq = settings.bandLevels.any { abs(it) > 0.05f }
+            val needsBass = settings.bassBoost > 0.01f
+            val needsVirt = settings.virtualizer > 0.01f
+            try {
+                if (needsEq && equalizer == null) {
+                    equalizer = Equalizer(0, activeAudioSessionId)
+                } else if (!needsEq && equalizer != null) {
+                    try { equalizer?.release() } catch (_: Exception) {}
+                    equalizer = null
+                }
+                if (needsBass && bassBoost == null) {
+                    bassBoost = BassBoost(0, activeAudioSessionId)
+                } else if (!needsBass && bassBoost != null) {
+                    try { bassBoost?.release() } catch (_: Exception) {}
+                    bassBoost = null
+                }
+                @Suppress("DEPRECATION")
+                if (needsVirt && virtualizer == null) {
+                    virtualizer = Virtualizer(0, activeAudioSessionId)
+                } else if (!needsVirt && virtualizer != null) {
+                    try { virtualizer?.release() } catch (_: Exception) {}
+                    virtualizer = null
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+
+        applyAudioFxParams(settings)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun applyAudioFxParams(settings: EqualizerSettings) {
         equalizer?.let { eq ->
             try {
-                eq.enabled = settings.isEnabled
-                val numBands = eq.numberOfBands.toInt()
-                val minRange = eq.bandLevelRange[0]
-                val maxRange = eq.bandLevelRange[1]
-                for (i in 0 until numBands.coerceAtMost(settings.bandLevels.size)) {
-                    val normalized = (settings.bandLevels[i] / 10f).coerceIn(-1f, 1f)
-                    val level = if (normalized >= 0f) {
-                        (normalized * maxRange).toInt().toShort()
-                    } else {
-                        (-normalized * minRange).toInt().toShort()
+                val hasBands = settings.isEnabled && settings.bandLevels.any { abs(it) > 0.05f }
+                eq.enabled = hasBands
+                if (hasBands) {
+                    val numBands = eq.numberOfBands.toInt()
+                    val minRange = eq.bandLevelRange[0]
+                    val maxRange = eq.bandLevelRange[1]
+                    for (i in 0 until numBands.coerceAtMost(settings.bandLevels.size)) {
+                        val normalized = (settings.bandLevels[i] / 10f).coerceIn(-1f, 1f)
+                        // Limit positive boost to 65% of hardware range to avoid digital clipping & distortion
+                        val level = if (normalized >= 0f) {
+                            (normalized * maxRange * 0.65f).toInt().toShort()
+                        } else {
+                            (-normalized * minRange * 0.85f).toInt().toShort()
+                        }
+                        eq.setBandLevel(i.toShort(), level)
                     }
-                    eq.setBandLevel(i.toShort(), level)
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
@@ -635,9 +891,11 @@ class AudioEngine(context: Context) {
 
         bassBoost?.let { bb ->
             try {
-                bb.enabled = settings.isEnabled && settings.bassBoost > 0f
-                if (bb.strengthSupported) {
-                    bb.setStrength((settings.bassBoost * 1000).toInt().coerceIn(0, 1000).toShort())
+                val enableBass = settings.isEnabled && settings.bassBoost > 0.01f
+                bb.enabled = enableBass
+                if (enableBass && bb.strengthSupported) {
+                    // Cap strength at 700/1000 so low frequencies stay punchy without harsh clipping
+                    bb.setStrength((settings.bassBoost * 700).toInt().coerceIn(0, 700).toShort())
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
@@ -646,9 +904,10 @@ class AudioEngine(context: Context) {
 
         virtualizer?.let { virt ->
             try {
-                virt.enabled = settings.isEnabled && settings.virtualizer > 0f
-                if (virt.strengthSupported) {
-                    virt.setStrength((settings.virtualizer * 1000).toInt().coerceIn(0, 1000).toShort())
+                val enableVirt = settings.isEnabled && settings.virtualizer > 0.01f
+                virt.enabled = enableVirt
+                if (enableVirt && virt.strengthSupported) {
+                    virt.setStrength((settings.virtualizer * 750).toInt().coerceIn(0, 750).toShort())
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
@@ -662,10 +921,12 @@ class AudioEngine(context: Context) {
                 if (!isMediaPlayerPrepared) return
                 try {
                     val clamped = speed.coerceIn(0.5f, 2.0f)
+                    if (abs(clamped - appliedPlaybackSpeed) < 0.01f) return
                     if (mp.isPlaying) {
                         val params = mp.playbackParams ?: PlaybackParams()
                         params.speed = clamped
                         mp.playbackParams = params
+                        appliedPlaybackSpeed = clamped
                     }
                 } catch (e: Exception) {
                     e.printStackTrace()
@@ -674,16 +935,21 @@ class AudioEngine(context: Context) {
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun setupAudioFx(audioSessionId: Int) {
         releaseAudioFx()
+        if (!hasActiveAudioFx(currentEqualizerSettings) || audioSessionId == 0) return
         try {
-            if (audioSessionId != 0) {
+            if (currentEqualizerSettings.bandLevels.any { abs(it) > 0.05f }) {
                 equalizer = Equalizer(0, audioSessionId)
-                bassBoost = BassBoost(0, audioSessionId)
-                virtualizer = Virtualizer(0, audioSessionId)
-                // Immediately apply saved bands, bass boost, and virtualizer levels
-                applyEqualizerSettings(currentEqualizerSettings)
             }
+            if (currentEqualizerSettings.bassBoost > 0.01f) {
+                bassBoost = BassBoost(0, audioSessionId)
+            }
+            if (currentEqualizerSettings.virtualizer > 0.01f) {
+                virtualizer = Virtualizer(0, audioSessionId)
+            }
+            applyAudioFxParams(currentEqualizerSettings)
         } catch (e: Exception) {
             e.printStackTrace()
         }

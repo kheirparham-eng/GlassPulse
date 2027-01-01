@@ -15,12 +15,25 @@ enum class PlayMode {
     REPEAT_ONE
 }
 
+enum class AppThemeStyle(val displayName: String, val subtitle: String) {
+    DYNAMIC_GLASS("Dynamic Glass", "Vibrant album-art glow with translucent glass"),
+    OLED_OBSIDIAN("OLED Obsidian", "Pure pitch-black canvas with dynamic rim light"),
+    FROST_PRISM("Frost Prism", "Luminous crystal glass with rich prism accents")
+}
+
+enum class LibraryTab(val label: String) {
+    HOME("Home"),
+    ALBUMS("Albums"),
+    PLAYLISTS("Playlists"),
+    FAVORITES("Favorites")
+}
+
 data class EqualizerSettings(
-    val isEnabled: Boolean = true,
+    val isEnabled: Boolean = false,
     val presetName: String = "Audiophile Flat",
     val bandLevels: List<Float> = listOf(0f, 0f, 0f, 0f, 0f),
-    val bassBoost: Float = 0.15f,
-    val virtualizer: Float = 0.15f,
+    val bassBoost: Float = 0f,
+    val virtualizer: Float = 0f,
     val playbackSpeed: Float = 1.0f
 )
 
