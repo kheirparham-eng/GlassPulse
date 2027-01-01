@@ -40,34 +40,24 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ClearAll
-import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -77,8 +67,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.example.R
 import com.example.model.AudioTrack
 import com.example.model.PlayMode
@@ -362,33 +350,14 @@ private fun TopMiniTrackBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Album Art Thumbnail (Rounded)
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFF222B2E)),
-                contentAlignment = Alignment.Center
-            ) {
-                if (!track.albumArtUri.isNullOrEmpty()) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(LocalContext.current)
-                            .data(track.albumArtUri)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.MusicNote,
-                        contentDescription = null,
-                        tint = QueueSlateMuted,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-            }
+            // Album Art Thumbnail (Rounded) with reliable 3-tier artwork loading
+            TrackCoverArt(
+                track = track,
+                size = 48.dp,
+                cornerRadius = 14.dp,
+                borderColor = accentColor.copy(alpha = 0.45f),
+                contentDescription = "${track.title} cover"
+            )
 
             // Title & Artist
             Column(modifier = Modifier.weight(1f)) {
@@ -410,10 +379,10 @@ private fun TopMiniTrackBar(
                 )
             }
 
-            // Play / Pause Action Button (Solid White Triangle)
+            // Play / Pause Action Button (48dp accessible touch target)
             Box(
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(48.dp)
                     .interactiveScale(0.85f)
                     .bounceClickable(targetScale = 0.88f) { onTogglePlay() }
                     .testTag("queue_top_play_btn"),
@@ -471,40 +440,21 @@ private fun QueueTrackRowItem(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Thumbnail with Animated Equalizer Bars Overlay when Active
-        Box(
-            modifier = Modifier
-                .size(54.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF222B2E))
-                .shadow(elevation = 2.dp, shape = RoundedCornerShape(16.dp)),
-            contentAlignment = Alignment.Center
+        // Song Cover Art with Animated Equalizer Bars Overlay when Active
+        TrackCoverArt(
+            track = track,
+            size = 54.dp,
+            cornerRadius = 14.dp,
+            borderColor = if (isCurrent) accentColor.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.16f),
+            elevation = if (isCurrent) 4.dp else 2.dp,
+            contentDescription = "${track.title} cover"
         ) {
-            if (!track.albumArtUri.isNullOrEmpty()) {
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(track.albumArtUri)
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Default.MusicNote,
-                    contentDescription = null,
-                    tint = QueueSlateMuted,
-                    modifier = Modifier.size(26.dp)
-                )
-            }
-
-            // Visualizer Overlay on Active Playing Track (Solid White 4 Bars as in Screenshot)
+            // Visualizer Overlay on Active Playing Track
             if (isCurrent) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.35f)),
+                        .background(Color.Black.copy(alpha = 0.38f)),
                     contentAlignment = Alignment.Center
                 ) {
                     EqualizerVisualizerBars(isPlaying = isPlaying)

@@ -1,19 +1,28 @@
 package com.example.player
 
 import android.content.Context
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
+import android.database.ContentObserver
+import android.media.AudioAttributes as PlatformAudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack as AndroidAudioTrack
-import android.media.MediaPlayer
-import android.media.PlaybackParams
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.media.audiofx.Virtualizer
 import android.net.Uri
-import android.os.Build
-import android.os.PowerManager
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes as Media3AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
 import com.example.model.Album
 import com.example.model.AudioTrack
 import com.example.model.EqualizerSettings
@@ -32,15 +41,17 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
+@OptIn(UnstableApi::class)
 class AudioEngine(context: Context) {
 
     private val context = context.applicationContext
-    private val engineScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val mainScope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
+    private val bgScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private val audioManager = this.context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    private var audioFocusRequest: AudioFocusRequest? = null
-    private var wasPlayingBeforeFocusLoss = false
 
     companion object {
         @Volatile
@@ -53,12 +64,13 @@ class AudioEngine(context: Context) {
         }
     }
 
-    private var mediaPlayer: MediaPlayer? = null
-    private var isMediaPlayerPrepared = false
-    private var activeAudioSessionId: Int = 0
+    private var exoPlayer: ExoPlayer? = null
+    private var activeAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
     private var appliedPlaybackSpeed: Float = 1.0f
     private val playbackGeneration = AtomicLong(0L)
+    private var pendingFadeInGeneration: Long = -1L
     private var volumeRampJob: Job? = null
+
     private var pcmAudioTrack: AndroidAudioTrack? = null
     private var pcmSynthesizerJob: Job? = null
     private val isPcmRunning = AtomicBoolean(false)
@@ -94,7 +106,8 @@ class AudioEngine(context: Context) {
     private val _durationMs = MutableStateFlow(0L)
     val durationMs: StateFlow<Long> = _durationMs.asStateFlow()
 
-    private val _volume = MutableStateFlow(1.0f)
+    // Synced directly with device STREAM_MUSIC volume so slider & hardware buttons never diverge or blast
+    private val _volume = MutableStateFlow(readSystemMusicVolumeFraction())
     val volume: StateFlow<Float> = _volume.asStateFlow()
 
     private val _waveformMagnitudes = MutableStateFlow(List(32) { 0.14f })
@@ -119,13 +132,138 @@ class AudioEngine(context: Context) {
     var currentEqualizerSettings: EqualizerSettings = EqualizerSettings()
         private set
 
+    private val systemVolumeObserver = object : ContentObserver(mainHandler) {
+        override fun onChange(selfChange: Boolean) {
+            super.onChange(selfChange)
+            val sysFrac = readSystemMusicVolumeFraction()
+            if (abs(sysFrac - _volume.value) > 0.01f) {
+                _volume.value = sysFrac
+            }
+        }
+    }
+
     init {
         MusicPlaybackService.audioEngineInstance = this
+        try {
+            this.context.contentResolver.registerContentObserver(
+                Settings.System.CONTENT_URI,
+                true,
+                systemVolumeObserver
+            )
+        } catch (_: Exception) {}
         ensureProgressLoopRunning()
+    }
+
+    private fun runOnMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post(block)
+        }
+    }
+
+    private fun readSystemMusicVolumeFraction(): Float {
+        val am = audioManager ?: return 0.5f
+        return try {
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, max)
+            (cur.toFloat() / max.toFloat()).coerceIn(0f, 1f)
+        } catch (_: Exception) {
+            0.5f
+        }
     }
 
     private fun bumpStateVersion() {
         _playbackStateVersion.value = _playbackStateVersion.value + 1L
+    }
+
+    private fun ensureExoPlayer(): ExoPlayer {
+        val existing = exoPlayer
+        if (existing != null) return existing
+
+        val audioAttrs = Media3AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+
+        val player = ExoPlayer.Builder(context)
+            .setAudioAttributes(audioAttrs, /* handleAudioFocus = */ true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .build()
+
+        // Explicitly disable compressed hardware offload so AudioTrack PCM volume is applied
+        // synchronously from the very first sample — completely eliminating startup loudness bursts.
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setAudioOffloadPreferences(
+                TrackSelectionParameters.AudioOffloadPreferences.Builder()
+                    .setAudioOffloadMode(TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED)
+                    .build()
+            )
+            .build()
+
+        player.volume = 0f
+        activeAudioSessionId = player.audioSessionId
+
+        player.addListener(object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                activeAudioSessionId = audioSessionId
+                if (hasActiveAudioFx(currentEqualizerSettings)) {
+                    setupAudioFx(audioSessionId)
+                } else {
+                    releaseAudioFx()
+                }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (!isPcmRunning.get()) {
+                    _isPlaying.value = isPlaying
+                    if (isPlaying) {
+                        val gen = playbackGeneration.get()
+                        if (pendingFadeInGeneration == gen) {
+                            pendingFadeInGeneration = -1L
+                            startVolumeFadeIn(player, gen, rampDurationMs = 150L)
+                        }
+                    }
+                    bumpStateVersion()
+                }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (isPcmRunning.get()) return
+                when (playbackState) {
+                    Player.STATE_READY -> {
+                        val actualDur = player.duration
+                        if (actualDur != C.TIME_UNSET && actualDur > 0L) {
+                            _durationMs.value = actualDur
+                        }
+                        if (player.playWhenReady) {
+                            val gen = playbackGeneration.get()
+                            if (pendingFadeInGeneration == gen) {
+                                pendingFadeInGeneration = -1L
+                                startVolumeFadeIn(player, gen, rampDurationMs = 150L)
+                            }
+                        }
+                        bumpStateVersion()
+                    }
+                    Player.STATE_ENDED -> {
+                        _isPlaying.value = false
+                        handleTrackCompleted()
+                    }
+                    Player.STATE_IDLE, Player.STATE_BUFFERING -> Unit
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                error.printStackTrace()
+                _isPlaying.value = false
+                bumpStateVersion()
+            }
+        })
+
+        exoPlayer = player
+        return player
     }
 
     fun setOnAlbumCompletedListener(listener: ((Album) -> Unit)?) {
@@ -367,77 +505,9 @@ class AudioEngine(context: Context) {
         }
     }
 
-    private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
-        when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS -> {
-                wasPlayingBeforeFocusLoss = false
-                pause()
-            }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                wasPlayingBeforeFocusLoss = _isPlaying.value
-                pause()
-            }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                volumeRampJob?.cancel()
-                val ducked = (computeEffectiveVolume() * 0.25f).coerceIn(0.05f, 1f)
-                try {
-                    mediaPlayer?.setVolume(ducked, ducked)
-                    pcmAudioTrack?.setVolume(ducked)
-                } catch (_: Exception) {}
-            }
-            AudioManager.AUDIOFOCUS_GAIN -> {
-                val vol = computeEffectiveVolume()
-                try {
-                    mediaPlayer?.setVolume(vol, vol)
-                    pcmAudioTrack?.setVolume(vol)
-                } catch (_: Exception) {}
-                if (wasPlayingBeforeFocusLoss) {
-                    wasPlayingBeforeFocusLoss = false
-                    resume()
-                }
-            }
-        }
-    }
-
-    private fun requestAudioFocus(): Boolean {
-        if (audioManager == null) return true
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val audioAttributes = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                .build()
-            val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(audioAttributes)
-                .setAcceptsDelayedFocusGain(true)
-                .setOnAudioFocusChangeListener(focusChangeListener)
-                .build()
-            audioFocusRequest = request
-            audioManager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        } else {
-            @Suppress("DEPRECATION")
-            audioManager.requestAudioFocus(
-                focusChangeListener,
-                AudioManager.STREAM_MUSIC,
-                AudioManager.AUDIOFOCUS_GAIN
-            ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        }
-    }
-
-    private fun abandonAudioFocus() {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                audioFocusRequest?.let { audioManager?.abandonAudioFocusRequest(it) }
-            } else {
-                @Suppress("DEPRECATION")
-                audioManager?.abandonAudioFocus(focusChangeListener)
-            }
-        } catch (_: Exception) {}
-    }
-
     fun playTrack(track: AudioTrack, startPositionMs: Long = 0L) {
         ensureProgressLoopRunning()
-        stopPlayback()
-        requestAudioFocus()
+        _volume.value = readSystemMusicVolumeFraction()
 
         _currentTrack.value = track
         _durationMs.value = track.durationMs.coerceAtLeast(0L)
@@ -447,23 +517,42 @@ class AudioEngine(context: Context) {
         MusicPlaybackService.start(context)
 
         if (track.uriString.startsWith("sample://")) {
+            stopExoPlayerOnly()
             startSynthesizedPlayback(track, startPositionMs)
         } else {
-            startMediaPlayerPlayback(track, startPositionMs)
+            stopPcmSynthOnly()
+            startExoPlayerPlayback(track, startPositionMs)
         }
     }
 
+    /**
+     * Syncs the Now Playing volume slider directly with the device's STREAM_MUSIC media volume
+     * so volume stays completely consistent across songs, hardware buttons, and app restarts.
+     */
     fun setVolume(vol: Float) {
         val clamped = vol.coerceIn(0f, 1f)
         _volume.value = clamped
-        volumeRampJob?.cancel()
-        val effective = computeEffectiveVolume()
-        try {
-            mediaPlayer?.setVolume(effective, effective)
-            pcmAudioTrack?.setVolume(effective)
-        } catch (e: Exception) {
-            e.printStackTrace()
+        audioManager?.let { am ->
+            try {
+                val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                val targetStep = (clamped * max).roundToInt().coerceIn(0, max)
+                val currentStep = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                if (targetStep != currentStep) {
+                    am.setStreamVolume(AudioManager.STREAM_MUSIC, targetStep, 0)
+                }
+            } catch (_: Exception) {}
         }
+
+        val effectiveGain = computeEffectivePlayerGain()
+        volumeRampJob?.cancel()
+        runOnMain {
+            try {
+                exoPlayer?.volume = effectiveGain
+            } catch (_: Exception) {}
+        }
+        try {
+            pcmAudioTrack?.setVolume(effectiveGain)
+        } catch (_: Exception) {}
     }
 
     private fun computeHeadroomFactor(settings: EqualizerSettings): Float {
@@ -474,8 +563,9 @@ class AudioEngine(context: Context) {
         return (1.0f - eqAttenuation - bassAttenuation).coerceIn(0.60f, 1.0f)
     }
 
-    private fun computeEffectiveVolume(): Float {
-        return (_volume.value * computeHeadroomFactor(currentEqualizerSettings)).coerceIn(0f, 1f)
+    private fun computeEffectivePlayerGain(): Float {
+        if (_volume.value <= 0.001f) return 0f
+        return computeHeadroomFactor(currentEqualizerSettings).coerceIn(0f, 1f)
     }
 
     private fun hasActiveAudioFx(settings: EqualizerSettings): Boolean {
@@ -484,23 +574,20 @@ class AudioEngine(context: Context) {
         return hasBands || settings.bassBoost > 0.01f || settings.virtualizer > 0.01f
     }
 
-    private fun startVolumeFadeIn(player: MediaPlayer, generation: Long, settleDelayMs: Long = 40L, rampDurationMs: Long = 150L) {
+    private fun startVolumeFadeIn(player: ExoPlayer, generation: Long, rampDurationMs: Long = 150L) {
         volumeRampJob?.cancel()
-        volumeRampJob = engineScope.launch {
-            if (settleDelayMs > 0L) {
-                delay(settleDelayMs)
-            }
+        volumeRampJob = mainScope.launch {
             val steps = 10
             val stepDelay = (rampDurationMs / steps).coerceAtLeast(10L)
             for (step in 1..steps) {
-                if (!isActive || playbackGeneration.get() != generation || mediaPlayer !== player || !_isPlaying.value) {
+                if (!isActive || playbackGeneration.get() != generation || exoPlayer !== player) {
                     return@launch
                 }
                 val t = step.toFloat() / steps.toFloat()
-                // Smooth quadratic ease-in prevents any audible click or initial volume spike
-                val vol = computeEffectiveVolume() * (t * t)
+                // Smooth quadratic ease-in prevents any audible click, pop, or startup loudness spike
+                val gain = computeEffectivePlayerGain() * (t * t)
                 try {
-                    player.setVolume(vol, vol)
+                    player.volume = gain
                 } catch (_: Exception) {
                     return@launch
                 }
@@ -511,79 +598,45 @@ class AudioEngine(context: Context) {
         }
     }
 
-    private fun startMediaPlayerPlayback(track: AudioTrack, startPositionMs: Long) {
-        isMediaPlayerPrepared = false
-        appliedPlaybackSpeed = 1.0f
+    private fun startExoPlayerPlayback(track: AudioTrack, startPositionMs: Long) {
         val generation = playbackGeneration.incrementAndGet()
-        try {
-            val mp = MediaPlayer().apply {
-                setWakeMode(context, PowerManager.PARTIAL_WAKE_LOCK)
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .build()
-                )
-                setDataSource(context, Uri.parse(track.uriString))
-                // Start muted so codec priming & optional DSP attachment never cause an initial loud pop or noise burst
-                setVolume(0f, 0f)
-                setOnPreparedListener { player ->
-                    if (mediaPlayer !== player || playbackGeneration.get() != generation) {
-                        try {
-                            player.release()
-                        } catch (_: Exception) {}
-                        return@setOnPreparedListener
-                    }
-                    isMediaPlayerPrepared = true
-                    activeAudioSessionId = player.audioSessionId
-                    val actualDur = player.duration.toLong()
-                    if (actualDur > 0L) {
-                        _durationMs.value = actualDur
-                    }
-                    if (startPositionMs > 0L && (actualDur <= 0L || startPositionMs < actualDur)) {
-                        try {
-                            player.seekTo(startPositionMs.toInt())
-                        } catch (_: Exception) {}
-                    }
-                    // Only attach native DSP effects if the user actually enabled non-flat EQ/Bass/Spatial
-                    if (hasActiveAudioFx(currentEqualizerSettings)) {
-                        setupAudioFx(player.audioSessionId)
-                    } else {
-                        releaseAudioFx()
-                    }
-                    player.setVolume(0f, 0f)
-                    player.start()
-                    // Only invoke PlaybackParams when speed actually differs from 1.0x (avoids AudioTrack mid-stream glitch)
-                    if (abs(currentEqualizerSettings.playbackSpeed - 1.0f) > 0.01f) {
-                        applySpeed(currentEqualizerSettings.playbackSpeed)
-                    }
-                    _isPlaying.value = true
-                    bumpStateVersion()
-                    startVolumeFadeIn(player, generation)
+        runOnMain {
+            if (playbackGeneration.get() != generation) return@runOnMain
+            volumeRampJob?.cancel()
+            try {
+                val player = ensureExoPlayer()
+                // Mute synchronously BEFORE preparing the new track so frame 0 is guaranteed silent
+                player.volume = 0f
+                pendingFadeInGeneration = generation
+
+                val targetSpeed = currentEqualizerSettings.playbackSpeed.coerceIn(0.5f, 2.0f)
+                if (abs(targetSpeed - appliedPlaybackSpeed) > 0.01f) {
+                    player.playbackParameters = PlaybackParameters(targetSpeed)
+                    appliedPlaybackSpeed = targetSpeed
                 }
-                setOnCompletionListener { player ->
-                    if (mediaPlayer !== player || playbackGeneration.get() != generation) return@setOnCompletionListener
-                    _isPlaying.value = false
-                    handleTrackCompleted()
+
+                if (hasActiveAudioFx(currentEqualizerSettings)) {
+                    if (activeAudioSessionId != C.AUDIO_SESSION_ID_UNSET && activeAudioSessionId != 0) {
+                        syncAudioFxForSession(activeAudioSessionId, currentEqualizerSettings)
+                    }
+                } else {
+                    releaseAudioFx()
                 }
-                setOnErrorListener { player, _, _ ->
-                    if (mediaPlayer !== player || playbackGeneration.get() != generation) return@setOnErrorListener true
-                    isMediaPlayerPrepared = false
-                    _isPlaying.value = false
-                    bumpStateVersion()
-                    true
-                }
-                prepareAsync()
+
+                val mediaItem = MediaItem.fromUri(Uri.parse(track.uriString))
+                player.setMediaItem(mediaItem, startPositionMs.coerceAtLeast(0L))
+                player.prepare()
+                player.playWhenReady = true
+            } catch (e: Exception) {
+                e.printStackTrace()
+                _isPlaying.value = false
+                bumpStateVersion()
             }
-            mediaPlayer = mp
-        } catch (e: Exception) {
-            e.printStackTrace()
-            _isPlaying.value = false
-            bumpStateVersion()
         }
     }
 
     private fun startSynthesizedPlayback(track: AudioTrack, startPositionMs: Long) {
+        stopPcmSynthOnly()
         isPcmRunning.set(true)
         _isPlaying.value = true
         _durationMs.value = track.durationMs.coerceAtLeast(1000L)
@@ -600,9 +653,9 @@ class AudioEngine(context: Context) {
         try {
             val audioTrack = AndroidAudioTrack.Builder()
                 .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    PlatformAudioAttributes.Builder()
+                        .setUsage(PlatformAudioAttributes.USAGE_MEDIA)
+                        .setContentType(PlatformAudioAttributes.CONTENT_TYPE_MUSIC)
                         .build()
                 )
                 .setAudioFormat(
@@ -617,11 +670,13 @@ class AudioEngine(context: Context) {
                 .build()
 
             pcmAudioTrack = audioTrack
-            audioTrack.setVolume(_volume.value)
-            setupAudioFx(audioTrack.audioSessionId)
+            audioTrack.setVolume(computeEffectivePlayerGain())
+            if (hasActiveAudioFx(currentEqualizerSettings)) {
+                setupAudioFx(audioTrack.audioSessionId)
+            }
             audioTrack.play()
 
-            pcmSynthesizerJob = engineScope.launch {
+            pcmSynthesizerJob = bgScope.launch {
                 val baseFreq = when {
                     track.title.contains("Midnight", true) -> 528f
                     track.title.contains("Obsidian", true) -> 396f
@@ -695,13 +750,11 @@ class AudioEngine(context: Context) {
     fun pause() {
         volumeRampJob?.cancel()
         _isPlaying.value = false
-        try {
-            mediaPlayer?.let {
-                if (isMediaPlayerPrepared && it.isPlaying) {
-                    it.pause()
-                }
-            }
-        } catch (_: Exception) {}
+        runOnMain {
+            try {
+                exoPlayer?.pause()
+            } catch (_: Exception) {}
+        }
         try {
             pcmAudioTrack?.let {
                 if (it.playState == AndroidAudioTrack.PLAYSTATE_PLAYING) {
@@ -715,30 +768,13 @@ class AudioEngine(context: Context) {
     fun resume() {
         val track = _currentTrack.value ?: return
         ensureProgressLoopRunning()
-        requestAudioFocus()
+        _volume.value = readSystemMusicVolumeFraction()
         MusicPlaybackService.start(context)
 
-        val mp = mediaPlayer
-        val pcm = pcmAudioTrack
-        if (mp != null && isMediaPlayerPrepared) {
+        if (pcmAudioTrack != null && isPcmRunning.get()) {
             try {
-                val gen = playbackGeneration.get()
-                mp.setVolume(0f, 0f)
-                mp.start()
-                if (abs(currentEqualizerSettings.playbackSpeed - appliedPlaybackSpeed) > 0.01f) {
-                    applySpeed(currentEqualizerSettings.playbackSpeed)
-                }
-                _isPlaying.value = true
-                bumpStateVersion()
-                startVolumeFadeIn(mp, gen, settleDelayMs = 15L, rampDurationMs = 90L)
-                return
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
-        } else if (pcm != null && isPcmRunning.get()) {
-            try {
-                pcm.setVolume(computeEffectiveVolume())
-                pcm.play()
+                pcmAudioTrack?.setVolume(computeEffectivePlayerGain())
+                pcmAudioTrack?.play()
                 _isPlaying.value = true
                 bumpStateVersion()
                 return
@@ -747,26 +783,36 @@ class AudioEngine(context: Context) {
             }
         }
 
-        // Player was stopped/released (e.g. after album finished) — restart from current position or 0
-        val resumePos = if (_durationMs.value > 0L && _currentPositionMs.value >= _durationMs.value - 500L) {
-            0L
-        } else {
-            _currentPositionMs.value
+        runOnMain {
+            val player = exoPlayer
+            if (player != null && (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)) {
+                val gen = playbackGeneration.get()
+                player.volume = 0f
+                pendingFadeInGeneration = gen
+                player.play()
+                _isPlaying.value = true
+                bumpStateVersion()
+                startVolumeFadeIn(player, gen, rampDurationMs = 90L)
+            } else {
+                val resumePos = if (_durationMs.value > 0L && _currentPositionMs.value >= _durationMs.value - 500L) {
+                    0L
+                } else {
+                    _currentPositionMs.value
+                }
+                playTrack(track, resumePos)
+            }
         }
-        playTrack(track, resumePos)
     }
 
     fun seekTo(positionMs: Long) {
         val maxDur = _durationMs.value.coerceAtLeast(1000L)
         val bounded = positionMs.coerceIn(0L, maxDur)
         _currentPositionMs.value = bounded
-        mediaPlayer?.let { mp ->
-            if (isMediaPlayerPrepared) {
-                try {
-                    mp.seekTo(bounded.toInt())
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                }
+        runOnMain {
+            try {
+                exoPlayer?.seekTo(bounded)
+            } catch (e: Exception) {
+                e.printStackTrace()
             }
         }
         bumpStateVersion()
@@ -777,18 +823,10 @@ class AudioEngine(context: Context) {
         seekTo(target)
     }
 
-    fun stopPlayback() {
-        playbackGeneration.incrementAndGet()
-        volumeRampJob?.cancel()
-        volumeRampJob = null
-        _isPlaying.value = false
-        isMediaPlayerPrepared = false
-        activeAudioSessionId = 0
-        appliedPlaybackSpeed = 1.0f
+    private fun stopPcmSynthOnly() {
         isPcmRunning.set(false)
         pcmSynthesizerJob?.cancel()
         pcmSynthesizerJob = null
-
         try {
             pcmAudioTrack?.stop()
         } catch (_: Exception) {}
@@ -796,71 +834,90 @@ class AudioEngine(context: Context) {
             pcmAudioTrack?.release()
         } catch (_: Exception) {}
         pcmAudioTrack = null
+    }
 
-        val oldMp = mediaPlayer
-        mediaPlayer = null
-        try {
-            oldMp?.setVolume(0f, 0f)
-        } catch (_: Exception) {}
-        try {
-            oldMp?.stop()
-        } catch (_: Exception) {}
-        try {
-            oldMp?.release()
-        } catch (_: Exception) {}
+    private fun stopExoPlayerOnly() {
+        playbackGeneration.incrementAndGet()
+        pendingFadeInGeneration = -1L
+        volumeRampJob?.cancel()
+        volumeRampJob = null
+        runOnMain {
+            try {
+                exoPlayer?.volume = 0f
+                exoPlayer?.stop()
+                exoPlayer?.clearMediaItems()
+            } catch (_: Exception) {}
+        }
+    }
 
-        releaseAudioFx()
+    fun stopPlayback() {
+        _isPlaying.value = false
+        stopPcmSynthOnly()
+        stopExoPlayerOnly()
     }
 
     fun applyEqualizerSettings(settings: EqualizerSettings) {
         currentEqualizerSettings = settings
-        if (abs(settings.playbackSpeed - appliedPlaybackSpeed) > 0.01f) {
-            applySpeed(settings.playbackSpeed)
-        }
+        runOnMain {
+            val targetSpeed = settings.playbackSpeed.coerceIn(0.5f, 2.0f)
+            if (abs(targetSpeed - appliedPlaybackSpeed) > 0.01f) {
+                try {
+                    exoPlayer?.playbackParameters = PlaybackParameters(targetSpeed)
+                    appliedPlaybackSpeed = targetSpeed
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+            }
 
-        val effectiveVol = computeEffectiveVolume()
-        if (volumeRampJob?.isActive != true) {
+            val effectiveGain = computeEffectivePlayerGain()
+            if (volumeRampJob?.isActive != true && pendingFadeInGeneration != playbackGeneration.get()) {
+                try {
+                    exoPlayer?.volume = effectiveGain
+                } catch (_: Exception) {}
+            }
             try {
-                mediaPlayer?.setVolume(effectiveVol, effectiveVol)
-                pcmAudioTrack?.setVolume(effectiveVol)
+                pcmAudioTrack?.setVolume(effectiveGain)
             } catch (_: Exception) {}
-        }
 
-        if (!hasActiveAudioFx(settings)) {
-            releaseAudioFx()
-            return
-        }
+            if (!hasActiveAudioFx(settings)) {
+                releaseAudioFx()
+                return@runOnMain
+            }
 
-        if (activeAudioSessionId != 0 && isMediaPlayerPrepared) {
-            val needsEq = settings.bandLevels.any { abs(it) > 0.05f }
-            val needsBass = settings.bassBoost > 0.01f
-            val needsVirt = settings.virtualizer > 0.01f
-            try {
-                if (needsEq && equalizer == null) {
-                    equalizer = Equalizer(0, activeAudioSessionId)
-                } else if (!needsEq && equalizer != null) {
-                    try { equalizer?.release() } catch (_: Exception) {}
-                    equalizer = null
-                }
-                if (needsBass && bassBoost == null) {
-                    bassBoost = BassBoost(0, activeAudioSessionId)
-                } else if (!needsBass && bassBoost != null) {
-                    try { bassBoost?.release() } catch (_: Exception) {}
-                    bassBoost = null
-                }
-                @Suppress("DEPRECATION")
-                if (needsVirt && virtualizer == null) {
-                    virtualizer = Virtualizer(0, activeAudioSessionId)
-                } else if (!needsVirt && virtualizer != null) {
-                    try { virtualizer?.release() } catch (_: Exception) {}
-                    virtualizer = null
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
+            if (activeAudioSessionId != C.AUDIO_SESSION_ID_UNSET && activeAudioSessionId != 0) {
+                syncAudioFxForSession(activeAudioSessionId, settings)
             }
         }
+    }
 
-        applyAudioFxParams(settings)
+    @Suppress("DEPRECATION")
+    private fun syncAudioFxForSession(sessionId: Int, settings: EqualizerSettings) {
+        val needsEq = settings.bandLevels.any { abs(it) > 0.05f }
+        val needsBass = settings.bassBoost > 0.01f
+        val needsVirt = settings.virtualizer > 0.01f
+        try {
+            if (needsEq && equalizer == null) {
+                equalizer = Equalizer(0, sessionId)
+            } else if (!needsEq && equalizer != null) {
+                try { equalizer?.release() } catch (_: Exception) {}
+                equalizer = null
+            }
+            if (needsBass && bassBoost == null) {
+                bassBoost = BassBoost(0, sessionId)
+            } else if (!needsBass && bassBoost != null) {
+                try { bassBoost?.release() } catch (_: Exception) {}
+                bassBoost = null
+            }
+            if (needsVirt && virtualizer == null) {
+                virtualizer = Virtualizer(0, sessionId)
+            } else if (!needsVirt && virtualizer != null) {
+                try { virtualizer?.release() } catch (_: Exception) {}
+                virtualizer = null
+            }
+            applyAudioFxParams(settings)
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -875,7 +932,6 @@ class AudioEngine(context: Context) {
                     val maxRange = eq.bandLevelRange[1]
                     for (i in 0 until numBands.coerceAtMost(settings.bandLevels.size)) {
                         val normalized = (settings.bandLevels[i] / 10f).coerceIn(-1f, 1f)
-                        // Limit positive boost to 65% of hardware range to avoid digital clipping & distortion
                         val level = if (normalized >= 0f) {
                             (normalized * maxRange * 0.65f).toInt().toShort()
                         } else {
@@ -894,7 +950,6 @@ class AudioEngine(context: Context) {
                 val enableBass = settings.isEnabled && settings.bassBoost > 0.01f
                 bb.enabled = enableBass
                 if (enableBass && bb.strengthSupported) {
-                    // Cap strength at 700/1000 so low frequencies stay punchy without harsh clipping
                     bb.setStrength((settings.bassBoost * 700).toInt().coerceIn(0, 700).toShort())
                 }
             } catch (e: Exception) {
@@ -915,44 +970,12 @@ class AudioEngine(context: Context) {
         }
     }
 
-    private fun applySpeed(speed: Float) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            mediaPlayer?.let { mp ->
-                if (!isMediaPlayerPrepared) return
-                try {
-                    val clamped = speed.coerceIn(0.5f, 2.0f)
-                    if (abs(clamped - appliedPlaybackSpeed) < 0.01f) return
-                    if (mp.isPlaying) {
-                        val params = mp.playbackParams ?: PlaybackParams()
-                        params.speed = clamped
-                        mp.playbackParams = params
-                        appliedPlaybackSpeed = clamped
-                    }
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                }
-            }
-        }
-    }
-
-    @Suppress("DEPRECATION")
     private fun setupAudioFx(audioSessionId: Int) {
         releaseAudioFx()
-        if (!hasActiveAudioFx(currentEqualizerSettings) || audioSessionId == 0) return
-        try {
-            if (currentEqualizerSettings.bandLevels.any { abs(it) > 0.05f }) {
-                equalizer = Equalizer(0, audioSessionId)
-            }
-            if (currentEqualizerSettings.bassBoost > 0.01f) {
-                bassBoost = BassBoost(0, audioSessionId)
-            }
-            if (currentEqualizerSettings.virtualizer > 0.01f) {
-                virtualizer = Virtualizer(0, audioSessionId)
-            }
-            applyAudioFxParams(currentEqualizerSettings)
-        } catch (e: Exception) {
-            e.printStackTrace()
+        if (!hasActiveAudioFx(currentEqualizerSettings) || audioSessionId == C.AUDIO_SESSION_ID_UNSET || audioSessionId == 0) {
+            return
         }
+        syncAudioFxForSession(audioSessionId, currentEqualizerSettings)
     }
 
     private fun releaseAudioFx() {
@@ -981,7 +1004,7 @@ class AudioEngine(context: Context) {
         var remainingSecs = minutes * 60
         _sleepTimerRemainingSeconds.value = remainingSecs
 
-        sleepTimerJob = engineScope.launch {
+        sleepTimerJob = mainScope.launch {
             while (remainingSecs > 0 && isActive) {
                 delay(1000)
                 remainingSecs--
@@ -1009,44 +1032,40 @@ class AudioEngine(context: Context) {
     }
 
     private suspend fun fadeAndPause() {
-        val originalVol = _volume.value
+        val originalGain = computeEffectivePlayerGain()
         for (i in 10 downTo 0) {
-            val vol = (originalVol * (i / 10f)).coerceIn(0f, 1f)
+            val gain = (originalGain * (i / 10f)).coerceIn(0f, 1f)
             try {
-                mediaPlayer?.setVolume(vol, vol)
-                pcmAudioTrack?.setVolume(vol)
+                exoPlayer?.volume = gain
+                pcmAudioTrack?.setVolume(gain)
             } catch (_: Exception) {}
             delay(100)
         }
         pause()
         try {
-            mediaPlayer?.setVolume(originalVol, originalVol)
-            pcmAudioTrack?.setVolume(originalVol)
+            exoPlayer?.volume = originalGain
+            pcmAudioTrack?.setVolume(originalGain)
         } catch (_: Exception) {}
     }
 
     private fun ensureProgressLoopRunning() {
         if (progressTrackingJob?.isActive == true) return
-        progressTrackingJob = engineScope.launch {
+        progressTrackingJob = mainScope.launch {
             var timeStep = 0f
             while (isActive) {
                 delay(120)
                 if (_isPlaying.value) {
-                    mediaPlayer?.let { mp ->
-                        if (isMediaPlayerPrepared) {
-                            try {
-                                if (mp.isPlaying) {
-                                    val pos = mp.currentPosition.toLong()
-                                    val dur = mp.duration.toLong()
-                                    if (pos >= 0L) _currentPositionMs.value = pos
-                                    if (dur > 0L) _durationMs.value = dur
-                                }
-                            } catch (_: Exception) {}
+                    exoPlayer?.let { player ->
+                        if (!isPcmRunning.get() && player.isPlaying) {
+                            val pos = player.currentPosition
+                            val dur = player.duration
+                            if (pos >= 0L) _currentPositionMs.value = pos
+                            if (dur != C.TIME_UNSET && dur > 0L) _durationMs.value = dur
                         }
                     }
 
                     timeStep += 0.22f
-                    val bassBoostMod = currentEqualizerSettings.bassBoost * 0.3f
+                    val bassBoostMod = if (currentEqualizerSettings.isEnabled) currentEqualizerSettings.bassBoost * 0.3f else 0f
                     val mags = List(32) { index ->
                         val wave1 = sin(timeStep * 1.8f + index * 0.35f) * 0.4f + 0.5f
                         val wave2 = sin(timeStep * 3.2f - index * 0.2f) * 0.3f + 0.3f
@@ -1065,7 +1084,17 @@ class AudioEngine(context: Context) {
 
     fun release() {
         stopPlayback()
-        abandonAudioFocus()
+        releaseAudioFx()
+        runOnMain {
+            try {
+                exoPlayer?.release()
+            } catch (_: Exception) {}
+            exoPlayer = null
+            activeAudioSessionId = C.AUDIO_SESSION_ID_UNSET
+        }
+        try {
+            context.contentResolver.unregisterContentObserver(systemVolumeObserver)
+        } catch (_: Exception) {}
         sleepTimerJob?.cancel()
         sleepTimerJob = null
         _sleepTimerRemainingSeconds.value = null
